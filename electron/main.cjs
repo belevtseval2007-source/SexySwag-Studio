@@ -1,0 +1,190 @@
+// Главный процесс Electron: создаёт окно, меню и отвечает за работу с файлами.
+//Renderer-процесс не имеет прямого доступа к дискус — только через IPC из preload.cjs.
+const { app, BrowserWindow, Menu, dialog, ipcMain } = require('electron');
+const path = require('node:path');
+const fs = require('node:fs');
+
+// В режиме разработки URL dev-сервера Vite передаётся аргументом командной строки.
+const devFlag = process.argv.find((arg) => arg.startsWith('--renderer-url='));
+const DEV_URL = devFlag ? devFlag.split('=').slice(1).join('=') : null;
+// --smoke-test: проверить, что интерфейс собрался, напечатать отчёт и закрыться.
+const SMOKE_TEST = process.argv.includes('--smoke-test');
+
+const PROJECT_FILTER = { name: 'Проект Sexyswag Studio (*.swagjson)', extensions: ['swagjson', 'json'] };
+const WAV_FILTER = { name: 'Аудио WAV (*.wav)', extensions: ['wav'] };
+
+/** @type {BrowserWindow | null} */
+let mainWindow = null;
+
+function send(channel, payload) {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload);
+}
+
+function createWindow() {
+  mainWindow = new BrowserWindow({
+    width: 1480,
+    height: 920,
+    minWidth: 1100,
+    minHeight: 680,
+    backgroundColor: '#0f1116',
+    show: false,
+    title: 'Sexyswag Studio',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+
+  mainWindow.once('ready-to-show', () => mainWindow && mainWindow.show());
+  mainWindow.on('closed', () => {
+    mainWindow = null;
+  });
+
+  // Ошибки страницы пишутся в терминал: иначе при запуске из file:// их негде увидеть.
+  const logs = mainWindow.webContents;
+  logs.on('console-message', (_event, level, message, line, sourceId) => {
+    if (level >= 2) console.error(`[renderer] ${message} (${sourceId}:${line})`);
+  });
+  logs.on('did-fail-load', (_event, code, description, url) => {
+    console.error(`[renderer] не удалось загрузить ${url}: ${code} ${description}`);
+  });
+  logs.on('render-process-gone', (_event, details) => {
+    console.error(`[renderer] процесс страницы завершился: ${details.reason}`);
+  });
+
+  if (SMOKE_TEST) {
+    logs.once('did-finish-load', async () => {
+      try {
+        const report = await logs.executeJavaScript(`(async () => {
+          const count = (selector) => document.querySelectorAll(selector).length;
+          const raf = () => new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
+
+          let audio = 'none';
+          try { audio = new AudioContext().state; } catch (e) { audio = 'error: ' + e.message; }
+
+          const before = {
+            rows: count('.row'),
+            cells: count('.cell'),
+            cellsOn: count('.cell.on'),
+            strips: count('.strip'),
+            bridge: !!window.studio,
+            audioState: audio,
+          };
+
+          // Переключаемся на синт-дорожку: до этого в piano roll показана подсказка.
+          const synthRow = [...document.querySelectorAll('.row')].find((row) => row.textContent.includes('синт'));
+          synthRow && synthRow.querySelector('.rowhead').click();
+          await raf();
+
+          const roll = {
+            pianoKeys: count('.pr-key'),
+            lanes: count('.lane'),
+            notes: count('.note'),
+            knobs: count('.knob'),
+          };
+
+          let wav = null;
+          if (typeof window.__selftest === 'function') wav = await window.__selftest();
+
+          return JSON.stringify({ before, roll, wav }, null, 1);
+        })()`);
+        console.log('[smoke] ' + report);
+        process.exitCode = 0;
+      } catch (error) {
+        console.error('[smoke] провален: ' + error);
+        process.exitCode = 1;
+      }
+      app.quit();
+    });
+  }
+
+  if (DEV_URL) {
+    mainWindow.loadURL(SMOKE_TEST ? `${DEV_URL}${DEV_URL.includes('?') ? '&' : '?'}selftest=1` : DEV_URL);
+  } else {
+    mainWindow.loadFile(path.join(__dirname, '..', 'dist', 'index.html'), {
+      query: SMOKE_TEST ? { selftest: '1' } : undefined,
+    });
+  }
+}
+
+function buildMenu() {
+  const template = [
+    {
+      label: 'Файл',
+      submenu: [
+        { label: 'Новый проект', accelerator: 'CmdOrCtrl+N', click: () => send('menu', 'new') },
+        { type: 'separator' },
+        { label: 'Открыть…', accelerator: 'CmdOrCtrl+O', click: () => send('menu', 'open') },
+        { label: 'Сохранить', accelerator: 'CmdOrCtrl+S', click: () => send('menu', 'save') },
+        { label: 'Сохранить как…', accelerator: 'CmdOrCtrl+Shift+S', click: () => send('menu', 'saveAs') },
+        { type: 'separator' },
+        { label: 'Экспорт в WAV…', accelerator: 'CmdOrCtrl+E', click: () => send('menu', 'export') },
+        { type: 'separator' },
+        { role: 'quit', label: 'Выход' },
+      ],
+    },
+    {
+      label: 'Проект',
+      submenu: [
+        { label: 'Старт / стоп', accelerator: 'Space', click: () => send('menu', 'togglePlay') },
+        { role: 'reload', label: 'Перезагрузить' },
+        { role: 'toggleDevTools', label: 'Инструменты разработчика' },
+      ],
+    },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+// --- IPC: сохранение и загрузка проекта ---
+
+ipcMain.handle('project:save', async (_event, json, suggestedName) => {
+  const options = {
+    title: 'Сохранить проект',
+    defaultPath: path.join(app.getPath('documents'), suggestedName || 'untitled.swagjson'),
+    filters: [PROJECT_FILTER],
+  };
+  const { canceled, filePath } = await dialog.showSaveDialog(options);
+  if (canceled || !filePath) return { saved: false };
+  fs.writeFileSync(filePath, json, 'utf8');
+  return { saved: true, filePath };
+});
+
+ipcMain.handle('project:open', async () => {
+  const { canceled, filePaths } = await dialog.showOpenDialog({
+    title: 'Открыть проект',
+    filters: [PROJECT_FILTER],
+    properties: ['openFile'],
+  });
+  if (canceled || filePaths.length === 0) return { canceled: true };
+  try {
+    return { canceled: false, filePath: filePaths[0], data: fs.readFileSync(filePaths[0], 'utf8') };
+  } catch (error) {
+    return { canceled: false, error: String(error) };
+  }
+});
+
+// Экспорт готового аудио: renderer присылает PCM как Uint8Array.
+ipcMain.handle('audio:exportWav', async (_event, bytes, suggestedName) => {
+  const options = {
+    title: 'Экспорт в WAV',
+    defaultPath: path.join(app.getPath('music'), suggestedName || 'track.wav'),
+    filters: [WAV_FILTER],
+  };
+  const { canceled, filePath } = await dialog.showSaveDialog(options);
+  if (canceled || !filePath) return { saved: false };
+  fs.writeFileSync(filePath, Buffer.from(bytes));
+  return { saved: true, filePath };
+});
+
+app.whenReady().then(() => {
+  buildMenu();
+  createWindow();
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  });
+});
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit();
+});

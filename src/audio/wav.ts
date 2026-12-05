@@ -1,0 +1,86 @@
+// Офлайн-рендер проекта в WAV: тот же планировщик, но вместо реального устройства — OfflineAudioContext.
+import type { Project } from '../types';
+import { scheduleStep, stepDuration } from './schedule';
+
+/**
+ * Рендерит проект целиком (несколько повторов подряд) в 16-битный WAV.
+ * @param loops сколько раз пройти паттерн — так из одного такта получается аранжировка
+ */
+export async function renderProjectToWav(project: Project, loops = 4): Promise<Uint8Array<ArrayBuffer>> {
+  const sampleRate = 44100;
+  const sd = stepDuration(project.bpm);
+  const patternSeconds = project.length * sd;
+  // Хвост в 2 секунды нужен, чтобы релиз последних нот не обрезался.
+  const totalSeconds = patternSeconds * loops + 2;
+
+  const ctx = new OfflineAudioContext(2, Math.ceil(sampleRate * totalSeconds), sampleRate);
+
+  const limiter = ctx.createDynamicsCompressor();
+  limiter.threshold.value = -8;
+  limiter.knee.value = 20;
+  limiter.ratio.value = 6;
+  limiter.attack.value = 0.003;
+  limiter.release.value = 0.18;
+  const master = ctx.createGain();
+  master.gain.value = project.master;
+  master.connect(limiter);
+  limiter.connect(ctx.destination);
+
+  for (let loop = 0; loop < loops; loop++) {
+    for (let step = 0; step < project.length; step++) {
+      const time = 0.05 + (loop * project.length + step) * sd;
+      scheduleStep(ctx, master, project, step, time, false);
+    }
+  }
+
+  const buffer = await ctx.startRendering();
+  return encodeWav(buffer);
+}
+
+/** Упаковка AudioBuffer в стандартный WAV (PCM 16 бит, стерео). */
+export function encodeWav(buffer: AudioBuffer): Uint8Array<ArrayBuffer> {
+  const channels = Math.min(2, buffer.numberOfChannels);
+  const frames = buffer.length;
+  const bytesPerSample = 2;
+  const dataSize = frames * channels * bytesPerSample;
+
+  const out = new Uint8Array(44 + dataSize);
+  const view = new DataView(out.buffer);
+
+  const writeText = (offset: number, text: string) => {
+    for (let i = 0; i < text.length; i++) view.setUint8(offset + i, text.charCodeAt(i));
+  };
+
+  writeText(0, 'RIFF');
+  view.setUint32(4, 36 + dataSize, true);
+  writeText(8, 'WAVE');
+  writeText(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true); // PCM
+  view.setUint16(22, channels, true);
+  view.setUint32(24, buffer.sampleRate, true);
+  view.setUint32(28, buffer.sampleRate * channels * bytesPerSample, true);
+  view.setUint16(32, channels * bytesPerSample, true);
+  view.setUint16(34, 16, true);
+  writeText(36, 'data');
+  view.setUint32(40, dataSize, true);
+
+  const left = buffer.getChannelData(0);
+  const right = channels > 1 ? buffer.getChannelData(1) : left;
+
+  let offset = 44;
+  for (let i = 0; i < frames; i++) {
+    const sampleL = clampSample(left[i] ?? 0);
+    const sampleR = clampSample(right[i] ?? 0);
+    view.setInt16(offset, sampleL, true);
+    view.setInt16(offset + 2, sampleR, true);
+    offset += 4;
+  }
+
+  return out;
+}
+
+function clampSample(value: number): number {
+  const clamped = Math.max(-1, Math.min(1, value));
+  return Math.round(clamped * 32767);
+}
