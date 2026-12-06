@@ -193,10 +193,19 @@ input[type="range"] {
   min-height: 0;
 }
 
+#workspace {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+}
+
 /* --- Арранжировка --- */
 
 .arranger {
-  flex: 1;
+  /* flex: 1;  <-- УДАЛИТЬ или закомментировать */
+  height: 100%;
 }
 
 .scroll {
@@ -335,8 +344,11 @@ input[type="range"] {
 /* --- Нижняя панель: piano roll + инспектор --- */
 
 .lower {
-  height: 322px;
-  flex: none;
+  /* height: 322px;  <-- УДАЛИТЬ или закомментировать */
+  /* flex: none;     <-- УДАЛИТЬ или закомментировать */
+  height: 100%;
+  display: flex;
+  flex-direction: column;
 }
 
 .lower-body {
@@ -517,8 +529,11 @@ input[type="range"] {
 /* --- Микшер --- */
 
 .mixer {
-  flex: none;
-  height: 148px;
+  /* flex: none;     <-- УДАЛИТЬ или закомментировать */
+  /* height: 148px;  <-- УДАЛИТЬ или закомментировать */
+  height: 100%;
+  display: flex;
+  flex-direction: column;
 }
 
 .strips {
@@ -619,4 +634,73 @@ input[type="range"] {
 
 ::-webkit-scrollbar-track {
   background: #12151c;
+}
+
+/* --- Ползунки Split.js --- */
+
+.gutter {
+  background-color: var(--bg-panel);
+  background-repeat: no-repeat;
+  background-position: 50%;
+  transition: background-color 0.2s;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  position: relative;
+  z-index: 10;
+}
+
+.gutter:hover, .gutter:active {
+  background-color: var(--accent); /* Подсветка фиолетовым при наведении */
+}
+
+.gutter.gutter-vertical {
+  cursor: row-resize;
+}
+
+/* Добавляем точки по центру ползунка для красоты (опционально) */
+.gutter.gutter-vertical::after {
+  content: "•••";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%) rotate(90deg);
+  color: var(--text-dim);
+  font-size: 10px;
+  letter-spacing: 2px;
+  pointer-events: none;
+}
+
+/* --- Управление окнами --- */
+.window-controls {
+  margin-left: auto;
+  display: flex;
+  gap: 4px;
+}
+
+.window-controls button.mini {
+  padding: 0 8px;
+  font-size: 14px;
+  line-height: 22px;
+  height: 24px;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--text-dim);
+}
+
+.window-controls button.mini:hover {
+  background: var(--bg-cell);
+  border-color: var(--line);
+  color: var(--text);
+}
+
+.window-controls button.mini:last-child:hover {
+  background: rgba(255, 92, 122, 0.15);
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+/* Кнопки в топбаре */
+.field button {
+  padding: 4px 8px;
+  font-size: 12px;
 }

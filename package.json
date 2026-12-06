@@ -20,5 +20,8 @@
     "typescript": "^5.7.3",
     "vite": "^6.0.11",
     "wait-on": "^8.0.2"
+  },
+  "dependencies": {
+    "split.js": "^1.6.5"
   }
 }
