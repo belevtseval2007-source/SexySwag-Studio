@@ -19,13 +19,21 @@ export interface SampleResult {
   error?: string;
 }
 
-export type MenuCommand = 'new' | 'open' | 'save' | 'saveAs' | 'export' | 'togglePlay';
+export interface MidiImportResult {
+  canceled: boolean;
+  data?: ArrayBuffer;
+  error?: string;
+}
+
+export type MenuCommand = 'new' | 'open' | 'save' | 'saveAs' | 'export' | 'togglePlay' | 'exportMidi' | 'importMidi';
 
 export interface StudioBridge {
   saveProject(json: string, suggestedName?: string): Promise<SaveResult>;
   openProject(): Promise<OpenResult>;
   exportWav(bytes: Uint8Array, suggestedName?: string): Promise<SaveResult>;
   openSample(): Promise<SampleResult>;
+  exportMidi(bytes: Uint8Array, suggestedName?: string): Promise<SaveResult>;
+  importMidi(): Promise<MidiImportResult>;
   onMenu(callback: (command: MenuCommand) => void): void;
 }
 

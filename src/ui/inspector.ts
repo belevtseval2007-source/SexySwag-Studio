@@ -1,7 +1,7 @@
 // Инспектор: параметры звука выбранной дорожки.
 import { store, isInstrument } from '../state';
 import type { AudioEngine } from '../audio/engine';
-import { OSC_TYPES, type OscType, type SynthParams } from '../types';
+import { OSC_TYPES, type OscType, type SynthParams, type TrackEffects } from '../types';
 
 export interface Inspector {
   element: HTMLElement;
@@ -25,39 +25,120 @@ export function createInspector(engine: AudioEngine): Inspector {
     heading.textContent = `Звук: ${track.name}`;
     root.append(heading);
 
+    // --- Базовые параметры ---
     root.append(knob('Громкость', 0, 1, 0.01, track.volume, (value) => store.setVolume(track.id, value)));
     root.append(knob('Панорама', -1, 1, 0.02, track.pan, (value) => store.setPan(track.id, value)));
 
-    if (!isInstrument(track)) {
+    if (track.kind === 'instrument') {
+      renderSynthParams(track.id, track.params);
+    } else if (track.kind === 'sampler') {
+      root.append(note(`Сэмплер: ${track.sampleName}`));
+    } else {
       root.append(note('Барабанная дорожка: звук задаётся голосом ударной установки.'));
-      return;
     }
 
-    const params = track.params;
+    // --- Эффекты ---
+    renderEffects(track.id, track.effects);
+  }
+
+  function renderSynthParams(id: string, params: SynthParams) {
     root.append(
       twoColumns(
-        selectKnob('Осциллятор', OSC_TYPES, params.osc, (value) => store.updateSynth(track.id, { osc: value as OscType })),
-        selectKnob('Осциллятор 2', OSC_TYPES, params.osc2, (value) => store.updateSynth(track.id, { osc2: value as OscType })),
+        selectKnob('Осциллятор', OSC_TYPES, params.osc, (value) => store.updateSynth(id, { osc: value as OscType })),
+        selectKnob('Осциллятор 2', OSC_TYPES, params.osc2, (value) => store.updateSynth(id, { osc2: value as OscType })),
       ),
     );
 
-    root.append(knob('Расстройка, центы', -50, 50, 1, params.detune, (value) => store.updateSynth(track.id, { detune: value })));
-    root.append(knob('Октава', -2, 2, 1, params.octave, (value) => store.updateSynth(track.id, { octave: value })));
+    root.append(knob('Расстройка, центы', -50, 50, 1, params.detune, (value) => store.updateSynth(id, { detune: value })));
+    root.append(knob('Октава', -2, 2, 1, params.octave, (value) => store.updateSynth(id, { octave: value })));
 
     root.append(
       twoColumns(
-        knob('Атака, с', 0.001, 2, 0.001, params.attack, (value) => store.updateSynth(track.id, { attack: value })),
-        knob('Спад, с', 0.005, 2, 0.005, params.decay, (value) => store.updateSynth(track.id, { decay: value })),
+        knob('Атака, с', 0.001, 2, 0.001, params.attack, (value) => store.updateSynth(id, { attack: value })),
+        knob('Спад, с', 0.005, 2, 0.005, params.decay, (value) => store.updateSynth(id, { decay: value })),
       ),
       twoColumns(
-        knob('Удержание', 0, 1, 0.01, params.sustain, (value) => store.updateSynth(track.id, { sustain: value })),
-        knob('Релиз, с', 0.02, 4, 0.02, params.release, (value) => store.updateSynth(track.id, { release: value })),
+        knob('Удержание', 0, 1, 0.01, params.sustain, (value) => store.updateSynth(id, { sustain: value })),
+        knob('Релиз, с', 0.02, 4, 0.02, params.release, (value) => store.updateSynth(id, { release: value })),
       ),
-      knob('Срез фильтра, Гц', 80, 12000, 20, params.cutoff, (value) => store.updateSynth(track.id, { cutoff: value })),
-      knob('Резонанс', 0.1, 20, 0.1, params.resonance, (value) => store.updateSynth(track.id, { resonance: value })),
+      knob('Срез фильтра, Гц', 80, 12000, 20, params.cutoff, (value) => store.updateSynth(id, { cutoff: value })),
+      knob('Резонанс', 0.1, 20, 0.1, params.resonance, (value) => store.updateSynth(id, { resonance: value })),
     );
 
-    root.append(presetsRow(track.id, params));
+    root.append(presetsRow(id, params));
+  }
+
+  function renderEffects(id: string, effects: TrackEffects) {
+    const sectionTitle = document.createElement('h3');
+    sectionTitle.textContent = 'Эффекты';
+    sectionTitle.style.marginTop = '16px';
+    root.append(sectionTitle);
+
+    // Reverb
+    const reverbWrap = document.createElement('div');
+    reverbWrap.className = 'knob';
+    
+    const reverbHeader = document.createElement('label');
+    reverbHeader.style.cursor = 'pointer';
+    reverbHeader.style.display = 'flex';
+    reverbHeader.style.alignItems = 'center';
+    reverbHeader.style.gap = '6px';
+    
+    const reverbCheck = document.createElement('input');
+    reverbCheck.type = 'checkbox';
+    reverbCheck.checked = effects.reverb.enabled;
+    reverbCheck.addEventListener('change', () => {
+      store.updateTrackEffects(id, { reverb: { ...effects.reverb, enabled: reverbCheck.checked } });
+    });
+    
+    const reverbName = document.createElement('span');
+    reverbName.textContent = 'Reverb (реверберация)';
+    
+    reverbHeader.append(reverbCheck, reverbName);
+    reverbWrap.append(reverbHeader);
+
+    if (effects.reverb.enabled) {
+      reverbWrap.append(knob('Mix', 0, 1, 0.01, effects.reverb.mix, (value) => {
+        store.updateTrackEffects(id, { reverb: { ...effects.reverb, mix: value } });
+      }));
+    }
+    root.append(reverbWrap);
+
+    // Delay
+    const delayWrap = document.createElement('div');
+    delayWrap.className = 'knob';
+    
+    const delayHeader = document.createElement('label');
+    delayHeader.style.cursor = 'pointer';
+    delayHeader.style.display = 'flex';
+    delayHeader.style.alignItems = 'center';
+    delayHeader.style.gap = '6px';
+    
+    const delayCheck = document.createElement('input');
+    delayCheck.type = 'checkbox';
+    delayCheck.checked = effects.delay.enabled;
+    delayCheck.addEventListener('change', () => {
+      store.updateTrackEffects(id, { delay: { ...effects.delay, enabled: delayCheck.checked } });
+    });
+    
+    const delayName = document.createElement('span');
+    delayName.textContent = 'Delay (эхо)';
+    
+    delayHeader.append(delayCheck, delayName);
+    delayWrap.append(delayHeader);
+
+    if (effects.delay.enabled) {
+      delayWrap.append(knob('Mix', 0, 1, 0.01, effects.delay.mix, (value) => {
+        store.updateTrackEffects(id, { delay: { ...effects.delay, mix: value } });
+      }));
+      delayWrap.append(knob('Время, с', 0.01, 1.5, 0.01, effects.delay.time, (value) => {
+        store.updateTrackEffects(id, { delay: { ...effects.delay, time: value } });
+      }));
+      delayWrap.append(knob('Повторы', 0, 0.95, 0.01, effects.delay.feedback, (value) => {
+        store.updateTrackEffects(id, { delay: { ...effects.delay, feedback: value } });
+      }));
+    }
+    root.append(delayWrap);
   }
 
   return { element: root, render };
@@ -95,6 +176,8 @@ export function createInspector(engine: AudioEngine): Inspector {
     return wrap;
   }
 }
+
+// --- Вспомогательные элементы UI ---
 
 function knob(label: string, min: number, max: number, step: number, value: number, onChange: (value: number) => void): HTMLElement {
   const wrap = document.createElement('div');

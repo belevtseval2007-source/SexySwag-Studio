@@ -22,6 +22,8 @@
     "wait-on": "^8.0.2"
   },
   "dependencies": {
-    "split.js": "^1.6.5"
+    "@tonejs/midi": "^2.0.28",
+    "split.js": "^1.6.5",
+    "zod": "^4.6.7"
   }
 }

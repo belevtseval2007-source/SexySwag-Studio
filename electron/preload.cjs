@@ -14,6 +14,12 @@ contextBridge.exposeInMainWorld('studio', {
   
   /** Загрузить аудио-сэмпл (WAV/MP3/OGG) через системный диалог. */
   openSample: () => ipcRenderer.invoke('sample:open'),
+
+  /** Экспортировать проект в MIDI-файл. */
+  exportMidi: (bytes, suggestedName) => ipcRenderer.invoke('midi:export', bytes, suggestedName),
+
+  /** Импортировать MIDI-файл. */
+  importMidi: () => ipcRenderer.invoke('midi:import'),
   
   /** Команды из системного меню приложения. */
   onMenu: (callback) => {

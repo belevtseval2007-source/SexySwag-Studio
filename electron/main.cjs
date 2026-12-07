@@ -13,6 +13,7 @@ const SMOKE_TEST = process.argv.includes('--smoke-test');
 const PROJECT_FILTER = { name: 'Проект Sexyswag Studio (*.swagjson)', extensions: ['swagjson', 'json'] };
 const WAV_FILTER = { name: 'Аудио WAV (*.wav)', extensions: ['wav'] };
 const AUDIO_FILTER = { name: 'Аудио файлы (*.wav, *.mp3, *.ogg)', extensions: ['wav', 'mp3', 'ogg'] };
+const MIDI_FILTER = { name: 'MIDI (*.mid, *.midi)', extensions: ['mid', 'midi'] };
 
 /** @type {BrowserWindow | null} */
 let mainWindow = null;
@@ -122,6 +123,9 @@ function buildMenu() {
         { type: 'separator' },
         { label: 'Экспорт в WAV…', accelerator: 'CmdOrCtrl+E', click: () => send('menu', 'export') },
         { type: 'separator' },
+        { label: 'Экспорт в MIDI…', click: () => send('menu', 'exportMidi') },
+        { label: 'Импорт из MIDI…', click: () => send('menu', 'importMidi') },
+        { type: 'separator' },
         { role: 'quit', label: 'Выход' },
       ],
     },
@@ -178,7 +182,7 @@ ipcMain.handle('audio:exportWav', async (_event, bytes, suggestedName) => {
   return { saved: true, filePath };
 });
 
-// === НОВОЕ: Загрузка аудио-сэмплов ===
+// Загрузка аудио-сэмплов
 ipcMain.handle('sample:open', async () => {
   const { canceled, filePaths } = await dialog.showOpenDialog({
     title: 'Выберите сэмпл',
@@ -194,6 +198,38 @@ ipcMain.handle('sample:open', async () => {
       data: data.toString('base64'), 
       name: path.basename(filePaths[0]) 
     };
+  } catch (error) {
+    return { canceled: false, error: String(error) };
+  }
+});
+
+// === НОВОЕ: Экспорт и Импорт MIDI ===
+
+ipcMain.handle('midi:export', async (_event, bytes, suggestedName) => {
+  const { canceled, filePath } = await dialog.showSaveDialog({
+    title: 'Экспорт в MIDI',
+    defaultPath: path.join(app.getPath('documents'), suggestedName || 'track.mid'),
+    filters: [MIDI_FILTER],
+  });
+  if (canceled || !filePath) return { saved: false };
+  
+  fs.writeFileSync(filePath, Buffer.from(bytes));
+  return { saved: true, filePath };
+});
+
+ipcMain.handle('midi:import', async () => {
+  const { canceled, filePaths } = await dialog.showOpenDialog({
+    title: 'Импорт MIDI',
+    filters: [MIDI_FILTER],
+    properties: ['openFile'],
+  });
+  if (canceled || filePaths.length === 0) return { canceled: true };
+  
+  try {
+    const data = fs.readFileSync(filePaths[0]);
+    // Возвращаем как ArrayBuffer, чтобы renderer мог его распарсить
+    const arrayBuffer = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength);
+    return { canceled: false, data: arrayBuffer };
   } catch (error) {
     return { canceled: false, error: String(error) };
   }

@@ -1,96 +1,58 @@
-// Модель данных проекта. Всё сериализуется в JSON, поэтому здесь только данные без логики.
+// Модель данных проекта. Типы выводятся из схем Zod (src/schemas.ts).
+import { z } from 'zod';
+import {
+  SynthParamsSchema,
+  NoteSchema,
+  AutomationPointSchema,
+  DrumTrackSchema,
+  InstrumentTrackSchema,
+  SamplerTrackSchema,
+  TrackSchema,
+  PatternSchema,
+  SceneSchema,
+  ProjectSchema,
+} from './schemas';
+
+// --- Экспорт типов, выведенных из схем Zod ---
+
+export type SynthParams = z.infer<typeof SynthParamsSchema>;
+export type Note = z.infer<typeof NoteSchema>;
+export type AutomationPoint = z.infer<typeof AutomationPointSchema>;
+
+export type DrumTrack = z.infer<typeof DrumTrackSchema>;
+export type InstrumentTrack = z.infer<typeof InstrumentTrackSchema>;
+export type SamplerTrack = z.infer<typeof SamplerTrackSchema>;
+export type Track = z.infer<typeof TrackSchema>;
+
+export type Pattern = z.infer<typeof PatternSchema>;
+export type Scene = z.infer<typeof SceneSchema>;
+export type Project = z.infer<typeof ProjectSchema>;
+
+// --- Дополнительные типы ---
 
 export type DrumVoice = 'kick' | 'snare' | 'clap' | 'hihat' | 'openhat' | 'tom' | 'rim' | 'cowbell';
 export type OscType = 'sine' | 'square' | 'sawtooth' | 'triangle';
-
-export interface SynthParams {
-  osc: OscType;
-  osc2: OscType;
-  detune: number;
-  attack: number;
-  decay: number;
-  sustain: number;
-  release: number;
-  cutoff: number;
-  resonance: number;
-  octave: number;
-}
-
-export interface Note {
-  step: number;
-  pitch: number;
-  length: number;
-  velocity: number;
-}
-
-export interface AutomationPoint {
-  step: number;
-  value: number; // 0..1
-}
-
 export type AutomationParam = 'volume' | 'pan' | 'cutoff';
 
-interface TrackBase {
-  id: string;
-  name: string;
-  volume: number;
-  pan: number;
-  mute: boolean;
-  solo: boolean;
-  color: string;
-  automation: Partial<Record<AutomationParam, AutomationPoint[]>>;
+export interface TrackEffects {
+  reverb: { enabled: boolean; mix: number };
+  delay: { enabled: boolean; mix: number; time: number; feedback: number };
+  compressor: { enabled: boolean };
 }
 
-export interface DrumTrack extends TrackBase {
-  kind: 'drum';
-  voice: DrumVoice;
-  steps: boolean[];
-}
+export const DEFAULT_EFFECTS: TrackEffects = {
+  reverb: { enabled: false, mix: 0.2 },
+  delay: { enabled: false, mix: 0.2, time: 0.3, feedback: 0.3 },
+  compressor: { enabled: false },
+};
 
-export interface InstrumentTrack extends TrackBase {
-  kind: 'instrument';
-  params: SynthParams;
-  notes: Note[];
-}
-
-export interface SamplerTrack extends TrackBase {
-  kind: 'sampler';
-  sampleId: string;
-  sampleName: string;
-  notes: Note[]; // Сэмплер играет ноты, чтобы можно было менять питч
-}
-
-export type Track = DrumTrack | InstrumentTrack | SamplerTrack;
-
-export interface Pattern {
-  id: string;
-  name: string;
-  length: number;
-  tracks: Track[];
-}
-
-export interface Scene {
-  id: string;
-  name: string;
-  sequence: string[];
-}
-
-export interface Project {
-  name: string;
-  bpm: number;
-  swing: number;
-  master: number;
-  patterns: Pattern[];
-  scenes: Scene[];
-  activePatternId: string;
-  activeSceneId: string;
-}
+// --- Константы ---
 
 export const MIN_BPM = 40;
 export const MAX_BPM = 240;
 export const LENGTHS = [16, 32, 64] as const;
-export const PITCH_LOW = 36;
-export const PITCH_HIGH = 84;
+export const PITCH_LOW = 36; // C2
+export const PITCH_HIGH = 84; // C6
 
 export const DRUM_VOICES: { value: DrumVoice; label: string }[] = [
   { value: 'kick', label: 'Кик' },
@@ -105,6 +67,8 @@ export const DRUM_VOICES: { value: DrumVoice; label: string }[] = [
 
 export const OSC_TYPES: OscType[] = ['sine', 'square', 'sawtooth', 'triangle'];
 export const TRACK_COLORS = ['#7c5cff', '#00e5a0', '#ff5c7a', '#ffb454', '#4dc9ff', '#c77dff', '#9be15d', '#ff8a3d'];
+
+// --- Утилиты ---
 
 export function midiToFreq(midi: number): number {
   return 440 * Math.pow(2, (midi - 69) / 12);
@@ -141,6 +105,8 @@ export function defaultSynth(): SynthParams {
   };
 }
 
+// --- Фабрики сущностей ---
+
 export function makeDrumTrack(name: string, voice: DrumVoice, length: number, color: string): DrumTrack {
   return {
     id: makeId(),
@@ -154,6 +120,7 @@ export function makeDrumTrack(name: string, voice: DrumVoice, length: number, co
     solo: false,
     color,
     automation: {},
+    effects: JSON.parse(JSON.stringify(DEFAULT_EFFECTS)), // Глубокая копия
   };
 }
 
@@ -169,6 +136,7 @@ export function makeInstrumentTrack(name: string, color: string, params?: Partia
     solo: false,
     color,
     automation: {},
+    effects: JSON.parse(JSON.stringify(DEFAULT_EFFECTS)),
     params: { ...defaultSynth(), ...params },
   };
 }
@@ -187,6 +155,7 @@ export function makeSamplerTrack(name: string, color: string, sampleId: string, 
     solo: false,
     color,
     automation: {},
+    effects: JSON.parse(JSON.stringify(DEFAULT_EFFECTS)),
   };
 }
 
@@ -197,6 +166,8 @@ export function createPattern(name: string, length: number, tracks: Track[]): Pa
 export function createScene(name: string, sequence: string[]): Scene {
   return { id: makeId(), name, sequence };
 }
+
+// --- Демо-проект ---
 
 export function demoProject(): Project {
   const length = 16;
@@ -239,10 +210,15 @@ export function demoProject(): Project {
     { step: 8, pitch: 53, length: 8, velocity: 0.5 }, { step: 8, pitch: 60, length: 8, velocity: 0.45 }, { step: 8, pitch: 65, length: 8, velocity: 0.45 },
   ];
 
+  // Включаем реверб для Пэда в демо
+  pad.effects.reverb.enabled = true;
+  pad.effects.reverb.mix = 0.4;
+
   const mainPattern = createPattern('Паттерн 1', length, [kick, snare, hat, clap, bass, arp, pad]);
   const emptyScene = createScene('Сцена 1', [mainPattern.id]);
 
   return {
+    schemaVersion: 1,
     name: 'Демо',
     bpm: 128,
     swing: 0.08,
@@ -264,138 +240,14 @@ export function emptyProject(): Project {
   const emptyScene = createScene('Сцена 1', [mainPattern.id]);
 
   return {
-    name: 'Без названия', bpm: 120, swing: 0, master: 0.9,
-    patterns: [mainPattern], scenes: [emptyScene],
-    activePatternId: mainPattern.id, activeSceneId: emptyScene.id,
+    schemaVersion: 1,
+    name: 'Без названия',
+    bpm: 120,
+    swing: 0,
+    master: 0.9,
+    patterns: [mainPattern],
+    scenes: [emptyScene],
+    activePatternId: mainPattern.id,
+    activeSceneId: emptyScene.id,
   };
-}
-
-export function sanitizeProject(raw: any): Project | null {
-  if (typeof raw !== 'object' || raw === null) return null;
-
-  if (!raw.patterns && Array.isArray(raw.tracks)) {
-    const migratedLength = raw.length || 16;
-    const migratedTracks: Track[] = [];
-    for (const t of raw.tracks) {
-      const fixed = sanitizeTrack(t, migratedLength);
-      if (fixed) migratedTracks.push(fixed);
-    }
-    const migratedPattern = createPattern('Паттерн 1', migratedLength, migratedTracks);
-    const migratedScene = createScene('Сцена 1', [migratedPattern.id]);
-    raw = { ...raw, patterns: [migratedPattern], scenes: [migratedScene], activePatternId: migratedPattern.id, activeSceneId: migratedScene.id };
-  }
-
-  const base: Project = {
-    name: typeof raw.name === 'string' ? raw.name : 'Импорт',
-    bpm: typeof raw.bpm === 'number' ? Math.min(MAX_BPM, Math.max(MIN_BPM, raw.bpm)) : 120,
-    swing: typeof raw.swing === 'number' ? Math.min(0.5, Math.max(0, raw.swing)) : 0,
-    master: typeof raw.master === 'number' ? Math.min(1, Math.max(0, raw.master)) : 0.9,
-    patterns: [], scenes: [], activePatternId: '', activeSceneId: '',
-  };
-
-  if (Array.isArray(raw.patterns)) {
-    for (const p of raw.patterns) {
-      if (typeof p !== 'object' || !p) continue;
-      const pLength = LENGTHS.includes(p.length) ? p.length : 16;
-      const fixedTracks: Track[] = [];
-      if (Array.isArray(p.tracks)) {
-        for (const t of p.tracks) {
-          const fixed = sanitizeTrack(t, pLength);
-          if (fixed) fixedTracks.push(fixed);
-        }
-      }
-      base.patterns.push({ id: p.id || makeId(), name: p.name || 'Паттерн', length: pLength, tracks: fixedTracks });
-    }
-  }
-
-  if (Array.isArray(raw.scenes)) {
-    for (const s of raw.scenes) {
-      if (typeof s !== 'object' || !s) continue;
-      const seq = Array.isArray(s.sequence) ? s.sequence.filter((id: any) => typeof id === 'string') : [];
-      base.scenes.push({ id: s.id || makeId(), name: s.name || 'Сцена', sequence: seq });
-    }
-  }
-
-  if (base.patterns.length === 0) return null;
-  if (base.scenes.length === 0) base.scenes.push(createScene('Сцена 1', [base.patterns[0]!.id]));
-
-  base.activePatternId = base.patterns.find((p) => p.id === raw.activePatternId)?.id || base.patterns[0]!.id;
-  base.activeSceneId = base.scenes.find((s) => s.id === raw.activeSceneId)?.id || base.scenes[0]!.id;
-
-  return base;
-}
-
-function sanitizeTrack(raw: unknown, length: number): Track | null {
-  if (typeof raw !== 'object' || raw === null) return null;
-  const value = raw as any;
-
-  // Сохраняем автоматизацию при загрузке
-  const automation: Partial<Record<AutomationParam, AutomationPoint[]>> = {};
-  if (value.automation && typeof value.automation === 'object') {
-    for (const key of ['volume', 'pan', 'cutoff'] as AutomationParam[]) {
-      if (Array.isArray(value.automation[key])) {
-        automation[key] = value.automation[key]
-          .filter((p: any) => p && typeof p.step === 'number' && typeof p.value === 'number')
-          .map((p: any) => ({
-            step: Math.max(0, Math.round(p.step)),
-            value: clamp01(p.value, 0.5),
-          }))
-          .sort((a: any, b: any) => a.step - b.step);
-      }
-    }
-  }
-
-  const common = {
-    id: typeof value.id === 'string' ? value.id : makeId(),
-    name: typeof value.name === 'string' ? value.name : 'Дорожка',
-    volume: clamp01(value.volume, 0.8),
-    pan: clamp1(value.pan, 0),
-    mute: Boolean(value.mute),
-    solo: Boolean(value.solo),
-    color: typeof value.color === 'string' ? value.color : (TRACK_COLORS[0] as string),
-    automation,
-  };
-
-  if (value.kind === 'drum') {
-    const steps = new Array(length).fill(false);
-    if (Array.isArray(value.steps)) {
-      for (let i = 0; i < length; i++) steps[i] = Boolean(value.steps[i]);
-    }
-    const voice = DRUM_VOICES.some((v) => v.value === value.voice) ? value.voice : 'kick';
-    return { ...common, kind: 'drum', voice, steps };
-  }
-
-  if (value.kind === 'instrument' || value.kind === 'sampler') {
-    const notes = Array.isArray(value.notes)
-      ? value.notes.filter((n: any) => n && typeof n.step === 'number' && typeof n.pitch === 'number')
-          .map((n: any) => ({
-            step: Math.max(0, Math.round(n.step)),
-            pitch: Math.min(PITCH_HIGH, Math.max(PITCH_LOW, Math.round(n.pitch))),
-            length: Math.max(1, Math.round(n.length ?? 1)),
-            velocity: clamp01(n.velocity, 1),
-          }))
-      : [];
-
-    if (value.kind === 'instrument') {
-      return { ...common, kind: 'instrument', notes, params: { ...defaultSynth(), ...(value.params ?? {}) } };
-    } else {
-      // Для сэмплера
-      return {
-        ...common,
-        kind: 'sampler',
-        notes,
-        sampleId: typeof value.sampleId === 'string' ? value.sampleId : '',
-        sampleName: typeof value.sampleName === 'string' ? value.sampleName : 'Unknown Sample',
-      };
-    }
-  }
-
-  return null;
-}
-
-function clamp01(value: unknown, fallback: number): number {
-  return typeof value === 'number' ? Math.min(1, Math.max(0, value)) : fallback;
-}
-function clamp1(value: unknown, fallback: number): number {
-  return typeof value === 'number' ? Math.min(1, Math.max(-1, value)) : fallback;
 }

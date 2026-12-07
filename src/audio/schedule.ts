@@ -31,20 +31,54 @@ function getAutomatedValue(points: AutomationPoint[] | undefined, step: number, 
   return fallback;
 }
 
-function voiceChain(ctx: BaseAudioContext, dest: AudioNode, volume: number, pan: number) {
+/**
+ * Создаёт цепочку узлов для дорожки. 
+ * Включает в себя: громкость, панораму и "посылы" (sends) на шины эффектов.
+ */
+function voiceChain(
+  ctx: BaseAudioContext, 
+  dest: AudioNode, 
+  volume: number, 
+  pan: number,
+  trackEffects: any,
+  reverbBus?: AudioNode,
+  delayBus?: AudioNode
+) {
   const gain = ctx.createGain();
   gain.gain.value = volume;
   let tail: AudioNode = gain;
+
   if (pan !== 0) {
     const panner = ctx.createStereoPanner();
     panner.pan.value = pan;
     gain.connect(panner);
     tail = panner;
   }
+
+  // Сухой сигнал (напрямую в мастер)
   tail.connect(dest);
+
+  // Посылы на эффекты (параллельно)
+  if (trackEffects?.reverb?.enabled && reverbBus && trackEffects.reverb.mix > 0) {
+    const send = ctx.createGain();
+    send.gain.value = trackEffects.reverb.mix;
+    tail.connect(send);
+    send.connect(reverbBus);
+  }
+
+  if (trackEffects?.delay?.enabled && delayBus && trackEffects.delay.mix > 0) {
+    const send = ctx.createGain();
+    send.gain.value = trackEffects.delay.mix;
+    tail.connect(send);
+    send.connect(delayBus);
+  }
+
   return {
     input: gain as AudioNode,
-    dispose() { gain.disconnect(); if (tail !== gain) tail.disconnect(); },
+    dispose() { 
+      gain.disconnect(); 
+      if (tail !== gain) tail.disconnect(); 
+    },
   };
 }
 
@@ -56,6 +90,8 @@ export function scheduleStep(
   step: number,
   time: number,
   metronome: boolean,
+  reverbBus?: AudioNode,
+  delayBus?: AudioNode,
 ): number {
   const sd = stepDuration(project.bpm);
   const swingOffset = step % 2 === 1 ? project.swing * sd : 0;
@@ -68,16 +104,14 @@ export function scheduleStep(
   for (const track of pattern.tracks) {
     if (!isAudible(track, pattern.tracks)) continue;
 
-    // Вычисляем автоматизированные значения для текущего шага
     const autoVol = getAutomatedValue(track.automation?.volume, step, track.volume);
-    // Панорама в модели от -1 до 1. Приводим к 0..1 для интерполяции, затем обратно.
     const currentPan = (track.pan + 1) / 2;
     const autoPanNorm = getAutomatedValue(track.automation?.pan, step, currentPan);
     const autoPan = autoPanNorm * 2 - 1; 
 
     if (track.kind === 'drum') {
       if (!track.steps[step]) continue;
-      const chain = voiceChain(ctx, dest, autoVol, autoPan);
+      const chain = voiceChain(ctx, dest, autoVol, autoPan, track.effects, reverbBus, delayBus);
       triggerDrum(ctx, chain.input, track.voice, at, 1, () => chain.dispose());
       continue;
     }
@@ -88,20 +122,19 @@ export function scheduleStep(
 
       for (const note of track.notes) {
         if (note.step !== step) continue;
-        const chain = voiceChain(ctx, dest, autoVol, autoPan);
-        // В schedule.ts, внутри цикла for (const note of track.notes):
+        const chain = voiceChain(ctx, dest, autoVol, autoPan, track.effects, reverbBus, delayBus);
         playSample(ctx, chain.input, buffer, at, note.pitch, note.velocity, () => chain.dispose());
       }
       continue;
     }
 
-    // Автоматизация фильтра для синтезатора
+    // Синтезатор
     const autoCutoff = getAutomatedValue(track.automation?.cutoff, step, track.params.cutoff);
     const modifiedParams = { ...track.params, cutoff: autoCutoff };
 
     for (const note of track.notes) {
       if (note.step !== step) continue;
-      const chain = voiceChain(ctx, dest, autoVol, autoPan);
+      const chain = voiceChain(ctx, dest, autoVol, autoPan, track.effects, reverbBus, delayBus);
       playNote(ctx, chain.input, modifiedParams, note.pitch, at, note.length * sd, note.velocity, () => chain.dispose());
     }
   }

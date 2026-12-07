@@ -4,12 +4,14 @@ import { AudioEngine } from './audio/engine';
 import { renderProjectToWav } from './audio/wav';
 import { bridge, type MenuCommand } from './bridge';
 import { emptyProject, store } from './state';
-import { sanitizeProject } from './types';
+import { parseProject } from './schemas';
 import { createArranger } from './ui/arranger';
 import { createInspector } from './ui/inspector';
 import { createMixer } from './ui/mixer';
 import { createPianoRoll } from './ui/pianoroll';
 import { createTopbar } from './ui/topbar';
+import { history } from './history';
+import { exportProjectToMidi, importMidiToProject } from './audio/midi';
 import Split from 'split.js';
 
 const engine = new AudioEngine(() => store.project);
@@ -26,6 +28,8 @@ const topbar = createTopbar(engine, {
   onOpen: () => void openProject(),
   onSave: () => void saveProject(false),
   onExport: () => void exportWav(),
+  onExportMidi: () => void exportMidi(),
+  onImportMidi: () => void importMidi(),
 });
 
 const arranger = createArranger(engine);
@@ -68,6 +72,24 @@ btnMixer.addEventListener('click', () => togglePanel('mixer'));
 
 viewControls.append(btnPR, btnMixer);
 topbar.element.appendChild(viewControls);
+
+// --- Кнопки Undo / Redo ---
+const historyControls = document.createElement('div');
+historyControls.className = 'field';
+historyControls.style.marginLeft = '12px';
+
+const btnUndo = document.createElement('button');
+btnUndo.textContent = '↶ Undo';
+btnUndo.title = 'Отменить (Ctrl+Z)';
+btnUndo.addEventListener('click', () => store.undo());
+
+const btnRedo = document.createElement('button');
+btnRedo.textContent = '↷ Redo';
+btnRedo.title = 'Повторить (Ctrl+Y)';
+btnRedo.addEventListener('click', () => store.redo());
+
+historyControls.append(btnUndo, btnRedo);
+topbar.element.appendChild(historyControls);
 
 function updateLayout() {
   if (splitInstance) {
@@ -150,7 +172,7 @@ window.addEventListener('keydown', (e) => {
 });
 
 updateLayout();
-document.body.append(toast, busy); // Убрал дубль
+document.body.append(toast, busy);
 
 store.subscribe(() => {
   render();
@@ -163,10 +185,6 @@ function render(): void {
   inspector.render();
   mixer.render();
 }
-
-window.addEventListener('resize', () => {
-  // Автоматический ресайз обрабатывается CSS (flex), но если понадобится canvas-перерисовка, она будет здесь.
-});
 
 render();
 
@@ -182,6 +200,7 @@ function newProject(): void {
   if (!window.confirm('Начать новый проект? Текущий будет потерян, если он не сохранён.')) return;
   engine.stop();
   store.replaceProject(emptyProject());
+  history.clear();
   notify('Создан новый проект');
 }
 
@@ -205,17 +224,20 @@ function applyProjectJson(raw: string, source: string): void {
   try {
     parsed = JSON.parse(raw);
   } catch (error) {
-    notify(`Файл повреждён: ${String(error)}`);
+    notify(`Файл повреждён (невалидный JSON): ${String(error)}`);
     return;
   }
-  const project = sanitizeProject(parsed);
-  if (!project) {
-    notify('В файле нет корректного проекта');
+
+  const result = parseProject(parsed);
+  if (!result.success) {
+    notify(`Ошибка формата проекта: ${result.error}`);
     return;
   }
+
   engine.stop();
-  store.replaceProject(project);
-  engine.setMasterVolume(project.master);
+  store.replaceProject(result.data);
+  engine.setMasterVolume(result.data.master);
+  history.clear();
   notify(source ? `Загружен проект из ${source}` : 'Проект загружен');
 }
 
@@ -254,6 +276,48 @@ async function exportWav(): Promise<void> {
   }
 }
 
+// --- MIDI ---
+
+async function exportMidi(): Promise<void> {
+  const bytes = exportProjectToMidi(store.project);
+  const fileName = `${slug(store.project.name)}.mid`;
+  const api = bridge();
+  if (!api) {
+  const blob = new Blob([new Uint8Array(bytes)], { type: 'audio/midi' });
+  downloadBlob(blob, fileName);
+  notify('MIDI сохранён через загрузку браузера');
+  return;
+}
+  const result = await api.exportMidi(bytes, fileName);
+  if (result.saved) notify(`MIDI экспортирован: ${result.filePath ?? fileName}`);
+}
+
+async function importMidi(): Promise<void> {
+  const api = bridge();
+  if (!api) {
+    notify('Импорт MIDI доступен только в Electron');
+    return;
+  }
+  const res = await api.importMidi();
+  if (res.canceled) return;
+  if (res.error || !res.data) {
+    notify(`Ошибка импорта MIDI: ${res.error || 'нет данных'}`);
+    return;
+  }
+
+  const result = importMidiToProject(res.data);
+  if (!result) {
+    notify('Не удалось распарсить MIDI файл');
+    return;
+  }
+
+  store.addTracksFromMidi(result.tracks);
+  if (result.bpm) store.setBpm(result.bpm);
+  notify(`Импортировано дорожек: ${result.tracks.length}`);
+}
+
+// --- Утилиты ---
+
 function pickFile(onText: (text: string) => void): void {
   const input = document.createElement('input');
   input.type = 'file';
@@ -287,7 +351,7 @@ function notify(message: string): void {
   toast.textContent = message;
   toast.classList.add('show');
   if (toastTimer) clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => toast.classList.remove('show'), 3200);
+  toastTimer = setTimeout(() => toast.classList.remove('show'), 5000);
 }
 
 function slug(name: string): string {
@@ -298,38 +362,62 @@ function slug(name: string): string {
   return cleaned || 'untitled';
 }
 
+// --- Горячие клавиши ---
+
 document.addEventListener('keydown', (event) => {
   const target = event.target as HTMLElement | null;
   const typing = !!target && (target.tagName === 'INPUT' || target.tagName === 'SELECT' || target.tagName === 'TEXTAREA');
   if (typing) return;
 
   const meta = event.ctrlKey || event.metaKey;
+  
   if (event.code === 'Space') {
     event.preventDefault();
     engine.toggle();
     topbar.setPosition(-1, false);
     return;
   }
+  
   if (!meta) return;
+
+  // Undo / Redo
+  if (event.code === 'KeyZ') {
+    event.preventDefault();
+    if (event.shiftKey) store.redo();
+    else store.undo();
+    return;
+  }
+  if (event.code === 'KeyY') {
+    event.preventDefault();
+    store.redo();
+    return;
+  }
 
   switch (event.code) {
     case 'KeyS': event.preventDefault(); void saveProject(event.shiftKey); break;
     case 'KeyO': event.preventDefault(); void openProject(); break;
     case 'KeyN': event.preventDefault(); newProject(); break;
     case 'KeyE': event.preventDefault(); void exportWav(); break;
+    case 'KeyM': event.preventDefault(); void exportMidi(); break;
+    case 'KeyI': event.preventDefault(); void importMidi(); break;
     default: break;
   }
 });
+
+// --- Самопроверка для смоук-теста ---
 
 if (new URLSearchParams(window.location.search).has('selftest')) {
   window.__selftest = async () => {
     const bytes = await renderProjectToWav(store.project, 1);
     const view = new DataView(bytes.buffer);
     const json = store.toJSON();
-    const parsed = sanitizeProject(JSON.parse(json));
+    
+    const parsedResult = parseProject(JSON.parse(json));
+    const parsed = parsedResult.success ? parsedResult.data : null;
+
     const tracks = parsed ? parsed.patterns[0]?.tracks.length ?? 0 : 0;
-    const notes = parsed ? parsed.patterns[0]?.tracks.reduce((s, t) => s + (t.kind === 'instrument' ? t.notes.length : 0), 0) ?? 0 : 0;
-    const steps = parsed ? parsed.patterns[0]?.tracks.reduce((s, t) => s + (t.kind === 'drum' ? t.steps.filter(Boolean).length : 0), 0) ?? 0 : 0;
+    const notes = parsed ? parsed.patterns[0]?.tracks.reduce((s: number, t: any) => s + (t.kind === 'instrument' || t.kind === 'sampler' ? t.notes.length : 0), 0) ?? 0 : 0;
+    const steps = parsed ? parsed.patterns[0]?.tracks.reduce((s: number, t: any) => s + (t.kind === 'drum' ? t.steps.filter(Boolean).length : 0), 0) ?? 0 : 0;
     return {
       header: String.fromCharCode(bytes[0] ?? 0, bytes[1] ?? 0, bytes[2] ?? 0, bytes[3] ?? 0),
       size: bytes.length,
@@ -340,6 +428,8 @@ if (new URLSearchParams(window.location.search).has('selftest')) {
   };
 }
 
+// --- Меню Electron ---
+
 bridge()?.onMenu((command: MenuCommand) => {
   switch (command) {
     case 'new': newProject(); break;
@@ -347,6 +437,8 @@ bridge()?.onMenu((command: MenuCommand) => {
     case 'save': void saveProject(false); break;
     case 'saveAs': void saveProject(true); break;
     case 'export': void exportWav(); break;
+    case 'exportMidi': void exportMidi(); break;
+    case 'importMidi': void importMidi(); break;
     case 'togglePlay': engine.toggle(); break;
     default: break;
   }

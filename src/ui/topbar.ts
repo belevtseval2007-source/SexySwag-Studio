@@ -1,4 +1,4 @@
-// Верхняя панель: транспорт, темп, свинг, длина паттерна и файловые операции.
+// Верхняя панель: транспорт, темп, свинг, длина паттерна, файловые операции и история.
 import type { AudioEngine } from '../audio/engine';
 import { store } from '../state';
 import { LENGTHS, MAX_BPM, MIN_BPM } from '../types';
@@ -8,6 +8,8 @@ export interface FileActions {
   onOpen(): void;
   onSave(): void;
   onExport(): void;
+  onExportMidi(): void;
+  onImportMidi(): void;
 }
 
 export interface Topbar {
@@ -55,10 +57,9 @@ export function createTopbar(engine: AudioEngine, actions: FileActions): Topbar 
     option.textContent = `${value} шагов`;
     length.appendChild(option);
   }
-  // ИСПРАВЛЕНИЕ: используем store.length вместо store.project.length
   length.value = String(store.length);
 
-  // === НОВОЕ: Управление сценами и паттернами ===
+  // === Управление сценами и паттернами ===
   const sceneSelect = document.createElement('select');
   sceneSelect.title = 'Активная сцена';
 
@@ -98,6 +99,12 @@ export function createTopbar(engine: AudioEngine, actions: FileActions): Topbar 
   const saveBtn = button('Сохранить', actions.onSave);
   const exportBtn = button('Экспорт WAV', actions.onExport);
   exportBtn.title = 'Рендер 4 повторов паттерна в WAV';
+  
+  // === MIDI ===
+  const exportMidiBtn = button('Экспорт MIDI', actions.onExportMidi);
+  exportMidiBtn.title = 'Сохранить текущий паттерн как MIDI-файл';
+  const importMidiBtn = button('Импорт MIDI', actions.onImportMidi);
+  importMidiBtn.title = 'Добавить дорожки из MIDI-файла';
 
   const brand = document.createElement('div');
   brand.className = 'brand';
@@ -150,7 +157,7 @@ export function createTopbar(engine: AudioEngine, actions: FileActions): Topbar 
   );
   const spacer = document.createElement('div');
   spacer.className = 'spacer';
-  root.append(spacer, newBtn, openBtn, saveBtn, exportBtn);
+  root.append(spacer, newBtn, openBtn, saveBtn, exportBtn, exportMidiBtn, importMidiBtn);
 
   function reflect(): void {
     play.classList.toggle('on', engine.playing);
@@ -162,10 +169,7 @@ export function createTopbar(engine: AudioEngine, actions: FileActions): Topbar 
     if (document.activeElement !== bpm) bpm.value = String(store.project.bpm);
     swing.value = String(store.project.swing);
     master.value = String(store.project.master);
-    
-    // ИСПРАВЛЕНИЕ: используем store.length
     length.value = String(store.length);
-    
     metro.classList.toggle('on', engine.metronome);
 
     // Обновляем списки сцен и паттернов
