@@ -93,20 +93,33 @@ export class AudioEngine {
   private tick(): void {
     if (!this.ctx || !this.master || !this.playing) return;
     const project = this.getProject();
+    
+    // Получаем активную сцену и её цепочку
+    const scene = project.scenes.find((s) => s.id === project.activeSceneId) || project.scenes[0];
+    const sequence = scene && scene.sequence.length > 0 ? scene.sequence : [project.activePatternId];
+    
+    // Определяем, какой паттерн сейчас должен играть, исходя из текущего шага
+    // Для простоты считаем, что все паттерны в цепочке имеют одинаковую длину
+    const currentPatternLength = project.patterns.find(p => p.id === sequence[0])?.length || 16;
+    const sequenceIndex = Math.floor(this.step / currentPatternLength) % sequence.length;
+    const patternId = sequence[sequenceIndex];
+    
+    // Получаем сам паттерн
+    const pattern = project.patterns.find((p) => p.id === patternId) || project.patterns[0]!;
+    
     const sd = stepDuration(project.bpm);
     const horizon = this.ctx.currentTime + SCHEDULE_AHEAD;
 
     while (this.nextTime < horizon) {
-      const scheduledStep = this.step % project.length;
-      const swing = scheduleStep(this.ctx, this.master, project, scheduledStep, this.nextTime, this.metronome);
+      const scheduledStep = this.step % pattern.length;
+      
+      const swing = scheduleStep(this.ctx, this.master, project, pattern, scheduledStep, this.nextTime, this.metronome);
+      
       this.queue.push({ step: scheduledStep, time: this.nextTime + swing });
       this.nextTime += sd;
       this.step += 1;
-      // Возврат в начало паттерна: обрезаем счётчик, чтобы не расти бесконечно.
-      if (this.step >= project.length * 1024) this.step = this.step % project.length;
     }
 
-    // Очередь не должна расти бесконечно при долгой паузе вкладки.
     if (this.queue.length > 64) this.queue.splice(0, this.queue.length - 64);
   }
 

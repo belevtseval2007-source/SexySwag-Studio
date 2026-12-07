@@ -1,33 +1,34 @@
 // Модель данных проекта. Всё сериализуется в JSON, поэтому здесь только данные без логики.
 
 export type DrumVoice = 'kick' | 'snare' | 'clap' | 'hihat' | 'openhat' | 'tom' | 'rim' | 'cowbell';
-
 export type OscType = 'sine' | 'square' | 'sawtooth' | 'triangle';
 
-/** Параметры одного голоса синтезатора. */
 export interface SynthParams {
   osc: OscType;
   osc2: OscType;
-  /** Расстройка второго осциллятора в центах. */
   detune: number;
   attack: number;
   decay: number;
-  /** Уровень удержания 0..1 относительно пиковой громкости. */
   sustain: number;
   release: number;
   cutoff: number;
   resonance: number;
-  /** Транспонирование дорожки в октавах, -2..+2. */
   octave: number;
 }
 
-/** Нота в piano roll: позиция в шагах, высота MIDI, длительность в шагах. */
 export interface Note {
   step: number;
   pitch: number;
   length: number;
   velocity: number;
 }
+
+export interface AutomationPoint {
+  step: number;
+  value: number; // 0..1
+}
+
+export type AutomationParam = 'volume' | 'pan' | 'cutoff';
 
 interface TrackBase {
   id: string;
@@ -37,6 +38,7 @@ interface TrackBase {
   mute: boolean;
   solo: boolean;
   color: string;
+  automation: Partial<Record<AutomationParam, AutomationPoint[]>>;
 }
 
 export interface DrumTrack extends TrackBase {
@@ -51,24 +53,44 @@ export interface InstrumentTrack extends TrackBase {
   notes: Note[];
 }
 
-export type Track = DrumTrack | InstrumentTrack;
+export interface SamplerTrack extends TrackBase {
+  kind: 'sampler';
+  sampleId: string;
+  sampleName: string;
+  notes: Note[]; // Сэмплер играет ноты, чтобы можно было менять питч
+}
+
+export type Track = DrumTrack | InstrumentTrack | SamplerTrack;
+
+export interface Pattern {
+  id: string;
+  name: string;
+  length: number;
+  tracks: Track[];
+}
+
+export interface Scene {
+  id: string;
+  name: string;
+  sequence: string[];
+}
 
 export interface Project {
   name: string;
   bpm: number;
-  /** Количество 16-х нот в паттерне: 16, 32 или 64. */
-  length: number;
-  /** Величина свинга 0..0.5. */
   swing: number;
   master: number;
-  tracks: Track[];
+  patterns: Pattern[];
+  scenes: Scene[];
+  activePatternId: string;
+  activeSceneId: string;
 }
 
 export const MIN_BPM = 40;
 export const MAX_BPM = 240;
 export const LENGTHS = [16, 32, 64] as const;
-export const PITCH_LOW = 36; // C2
-export const PITCH_HIGH = 84; // C6
+export const PITCH_LOW = 36;
+export const PITCH_HIGH = 84;
 
 export const DRUM_VOICES: { value: DrumVoice; label: string }[] = [
   { value: 'kick', label: 'Кик' },
@@ -82,7 +104,6 @@ export const DRUM_VOICES: { value: DrumVoice; label: string }[] = [
 ];
 
 export const OSC_TYPES: OscType[] = ['sine', 'square', 'sawtooth', 'triangle'];
-
 export const TRACK_COLORS = ['#7c5cff', '#00e5a0', '#ff5c7a', '#ffb454', '#4dc9ff', '#c77dff', '#9be15d', '#ff8a3d'];
 
 export function midiToFreq(midi: number): number {
@@ -91,7 +112,6 @@ export function midiToFreq(midi: number): number {
 
 const NOTE_NAMES = ['До', 'До#', 'Ре', 'Ре#', 'Ми', 'Фа', 'Фа#', 'Соль', 'Соль#', 'Ля', 'Ля#', 'Си'];
 
-/** Название ноты для piano roll, например «Ля3». */
 export function midiToName(midi: number): string {
   const name = NOTE_NAMES[midi % 12] ?? '?';
   const octave = Math.floor(midi / 12) - 1;
@@ -133,6 +153,7 @@ export function makeDrumTrack(name: string, voice: DrumVoice, length: number, co
     mute: false,
     solo: false,
     color,
+    automation: {},
   };
 }
 
@@ -147,11 +168,36 @@ export function makeInstrumentTrack(name: string, color: string, params?: Partia
     mute: false,
     solo: false,
     color,
+    automation: {},
     params: { ...defaultSynth(), ...params },
   };
 }
 
-/** Демо-проект, чтобы при первом запуске сразу было что послушать. */
+export function makeSamplerTrack(name: string, color: string, sampleId: string, sampleName: string): SamplerTrack {
+  return {
+    id: makeId(),
+    kind: 'sampler',
+    name,
+    sampleId,
+    sampleName,
+    notes: [],
+    volume: 0.8,
+    pan: 0,
+    mute: false,
+    solo: false,
+    color,
+    automation: {},
+  };
+}
+
+export function createPattern(name: string, length: number, tracks: Track[]): Pattern {
+  return { id: makeId(), name, length, tracks };
+}
+
+export function createScene(name: string, sequence: string[]): Scene {
+  return { id: makeId(), name, sequence };
+}
+
 export function demoProject(): Project {
   const length = 16;
   const steps = (positions: number[]) => {
@@ -170,14 +216,7 @@ export function demoProject(): Project {
   clap.steps = steps([12]);
 
   const bass = makeInstrumentTrack('Бас', TRACK_COLORS[4] as string, {
-    osc: 'sawtooth',
-    osc2: 'sine',
-    cutoff: 520,
-    resonance: 8,
-    attack: 0.005,
-    decay: 0.2,
-    sustain: 0.5,
-    release: 0.15,
+    osc: 'sawtooth', osc2: 'sine', cutoff: 520, resonance: 8, attack: 0.005, decay: 0.2, sustain: 0.5, release: 0.15,
   });
   bass.notes = [
     { step: 0, pitch: 33, length: 3, velocity: 1 },
@@ -187,89 +226,125 @@ export function demoProject(): Project {
   ];
 
   const arp = makeInstrumentTrack('Арпеджио', TRACK_COLORS[5] as string, {
-    osc: 'square',
-    osc2: 'triangle',
-    detune: 12,
-    cutoff: 2600,
-    resonance: 3,
-    attack: 0.004,
-    decay: 0.12,
-    sustain: 0.25,
-    release: 0.2,
+    osc: 'square', osc2: 'triangle', detune: 12, cutoff: 2600, resonance: 3, attack: 0.004, decay: 0.12, sustain: 0.25, release: 0.2,
   });
   const chord = [69, 72, 76, 79];
-  arp.notes = chord.concat(chord.slice(1).reverse()).map((pitch, i) => ({
-    step: i * 2,
-    pitch,
-    length: 2,
-    velocity: 0.7,
-  }));
+  arp.notes = chord.concat(chord.slice(1).reverse()).map((pitch, i) => ({ step: i * 2, pitch, length: 2, velocity: 0.7 }));
 
   const pad = makeInstrumentTrack('Пэд', TRACK_COLORS[6] as string, {
-    osc: 'triangle',
-    osc2: 'sawtooth',
-    detune: 18,
-    cutoff: 1500,
-    resonance: 1,
-    attack: 0.6,
-    decay: 0.8,
-    sustain: 0.8,
-    release: 1.2,
+    osc: 'triangle', osc2: 'sawtooth', detune: 18, cutoff: 1500, resonance: 1, attack: 0.6, decay: 0.8, sustain: 0.8, release: 1.2,
   });
   pad.notes = [
-    { step: 0, pitch: 57, length: 8, velocity: 0.5 },
-    { step: 0, pitch: 60, length: 8, velocity: 0.45 },
-    { step: 0, pitch: 64, length: 8, velocity: 0.45 },
-    { step: 8, pitch: 53, length: 8, velocity: 0.5 },
-    { step: 8, pitch: 60, length: 8, velocity: 0.45 },
-    { step: 8, pitch: 65, length: 8, velocity: 0.45 },
+    { step: 0, pitch: 57, length: 8, velocity: 0.5 }, { step: 0, pitch: 60, length: 8, velocity: 0.45 }, { step: 0, pitch: 64, length: 8, velocity: 0.45 },
+    { step: 8, pitch: 53, length: 8, velocity: 0.5 }, { step: 8, pitch: 60, length: 8, velocity: 0.45 }, { step: 8, pitch: 65, length: 8, velocity: 0.45 },
   ];
 
-  return { name: 'Демо', bpm: 128, length, swing: 0.08, master: 0.9, tracks: [kick, snare, hat, clap, bass, arp, pad] };
+  const mainPattern = createPattern('Паттерн 1', length, [kick, snare, hat, clap, bass, arp, pad]);
+  const emptyScene = createScene('Сцена 1', [mainPattern.id]);
+
+  return {
+    name: 'Демо',
+    bpm: 128,
+    swing: 0.08,
+    master: 0.9,
+    patterns: [mainPattern],
+    scenes: [emptyScene],
+    activePatternId: mainPattern.id,
+    activeSceneId: emptyScene.id,
+  };
 }
 
-/** Пустой проект с одной барабанной и одной синт-дорожкой. */
 export function emptyProject(): Project {
   const length = 16;
+  const tracks = [
+    makeDrumTrack('Кик', 'kick', length, TRACK_COLORS[0] as string),
+    makeInstrumentTrack('Синт', TRACK_COLORS[1] as string),
+  ];
+  const mainPattern = createPattern('Паттерн 1', length, tracks);
+  const emptyScene = createScene('Сцена 1', [mainPattern.id]);
+
   return {
-    name: 'Без названия',
-    bpm: 120,
-    length,
-    swing: 0,
-    master: 0.9,
-    tracks: [
-      makeDrumTrack('Кик', 'kick', length, TRACK_COLORS[0] as string),
-      makeInstrumentTrack('Синт', TRACK_COLORS[1] as string),
-    ],
+    name: 'Без названия', bpm: 120, swing: 0, master: 0.9,
+    patterns: [mainPattern], scenes: [emptyScene],
+    activePatternId: mainPattern.id, activeSceneId: emptyScene.id,
   };
 }
 
-/** Чистим данные из файла: мало ли что там лежит. */
-export function sanitizeProject(raw: unknown): Project | null {
+export function sanitizeProject(raw: any): Project | null {
   if (typeof raw !== 'object' || raw === null) return null;
-  const value = raw as Partial<Project>;
-  if (!Array.isArray(value.tracks)) return null;
 
-  const length = LENGTHS.includes(value.length as (typeof LENGTHS)[number]) ? (value.length as number) : 16;
+  if (!raw.patterns && Array.isArray(raw.tracks)) {
+    const migratedLength = raw.length || 16;
+    const migratedTracks: Track[] = [];
+    for (const t of raw.tracks) {
+      const fixed = sanitizeTrack(t, migratedLength);
+      if (fixed) migratedTracks.push(fixed);
+    }
+    const migratedPattern = createPattern('Паттерн 1', migratedLength, migratedTracks);
+    const migratedScene = createScene('Сцена 1', [migratedPattern.id]);
+    raw = { ...raw, patterns: [migratedPattern], scenes: [migratedScene], activePatternId: migratedPattern.id, activeSceneId: migratedScene.id };
+  }
+
   const base: Project = {
-    name: typeof value.name === 'string' ? value.name : 'Импорт',
-    bpm: typeof value.bpm === 'number' ? Math.min(MAX_BPM, Math.max(MIN_BPM, value.bpm)) : 120,
-    length,
-    swing: typeof value.swing === 'number' ? Math.min(0.5, Math.max(0, value.swing)) : 0,
-    master: typeof value.master === 'number' ? Math.min(1, Math.max(0, value.master)) : 0.9,
-    tracks: [],
+    name: typeof raw.name === 'string' ? raw.name : 'Импорт',
+    bpm: typeof raw.bpm === 'number' ? Math.min(MAX_BPM, Math.max(MIN_BPM, raw.bpm)) : 120,
+    swing: typeof raw.swing === 'number' ? Math.min(0.5, Math.max(0, raw.swing)) : 0,
+    master: typeof raw.master === 'number' ? Math.min(1, Math.max(0, raw.master)) : 0.9,
+    patterns: [], scenes: [], activePatternId: '', activeSceneId: '',
   };
 
-  for (const track of value.tracks) {
-    const fixed = sanitizeTrack(track, length);
-    if (fixed) base.tracks.push(fixed);
+  if (Array.isArray(raw.patterns)) {
+    for (const p of raw.patterns) {
+      if (typeof p !== 'object' || !p) continue;
+      const pLength = LENGTHS.includes(p.length) ? p.length : 16;
+      const fixedTracks: Track[] = [];
+      if (Array.isArray(p.tracks)) {
+        for (const t of p.tracks) {
+          const fixed = sanitizeTrack(t, pLength);
+          if (fixed) fixedTracks.push(fixed);
+        }
+      }
+      base.patterns.push({ id: p.id || makeId(), name: p.name || 'Паттерн', length: pLength, tracks: fixedTracks });
+    }
   }
-  return base.tracks.length > 0 ? base : null;
+
+  if (Array.isArray(raw.scenes)) {
+    for (const s of raw.scenes) {
+      if (typeof s !== 'object' || !s) continue;
+      const seq = Array.isArray(s.sequence) ? s.sequence.filter((id: any) => typeof id === 'string') : [];
+      base.scenes.push({ id: s.id || makeId(), name: s.name || 'Сцена', sequence: seq });
+    }
+  }
+
+  if (base.patterns.length === 0) return null;
+  if (base.scenes.length === 0) base.scenes.push(createScene('Сцена 1', [base.patterns[0]!.id]));
+
+  base.activePatternId = base.patterns.find((p) => p.id === raw.activePatternId)?.id || base.patterns[0]!.id;
+  base.activeSceneId = base.scenes.find((s) => s.id === raw.activeSceneId)?.id || base.scenes[0]!.id;
+
+  return base;
 }
 
 function sanitizeTrack(raw: unknown, length: number): Track | null {
   if (typeof raw !== 'object' || raw === null) return null;
-  const value = raw as Track & { steps?: unknown; notes?: unknown };
+  const value = raw as any;
+
+  // Сохраняем автоматизацию при загрузке
+  const automation: Partial<Record<AutomationParam, AutomationPoint[]>> = {};
+  if (value.automation && typeof value.automation === 'object') {
+    for (const key of ['volume', 'pan', 'cutoff'] as AutomationParam[]) {
+      if (Array.isArray(value.automation[key])) {
+        automation[key] = value.automation[key]
+          .filter((p: any) => p && typeof p.step === 'number' && typeof p.value === 'number')
+          .map((p: any) => ({
+            step: Math.max(0, Math.round(p.step)),
+            value: clamp01(p.value, 0.5),
+          }))
+          .sort((a: any, b: any) => a.step - b.step);
+      }
+    }
+  }
+
   const common = {
     id: typeof value.id === 'string' ? value.id : makeId(),
     name: typeof value.name === 'string' ? value.name : 'Дорожка',
@@ -278,6 +353,7 @@ function sanitizeTrack(raw: unknown, length: number): Track | null {
     mute: Boolean(value.mute),
     solo: Boolean(value.solo),
     color: typeof value.color === 'string' ? value.color : (TRACK_COLORS[0] as string),
+    automation,
   };
 
   if (value.kind === 'drum') {
@@ -289,18 +365,29 @@ function sanitizeTrack(raw: unknown, length: number): Track | null {
     return { ...common, kind: 'drum', voice, steps };
   }
 
-  if (value.kind === 'instrument') {
+  if (value.kind === 'instrument' || value.kind === 'sampler') {
     const notes = Array.isArray(value.notes)
-      ? value.notes
-          .filter((n) => n && typeof n.step === 'number' && typeof n.pitch === 'number')
-          .map((n) => ({
+      ? value.notes.filter((n: any) => n && typeof n.step === 'number' && typeof n.pitch === 'number')
+          .map((n: any) => ({
             step: Math.max(0, Math.round(n.step)),
             pitch: Math.min(PITCH_HIGH, Math.max(PITCH_LOW, Math.round(n.pitch))),
             length: Math.max(1, Math.round(n.length ?? 1)),
             velocity: clamp01(n.velocity, 1),
           }))
       : [];
-    return { ...common, kind: 'instrument', notes, params: { ...defaultSynth(), ...(value.params ?? {}) } };
+
+    if (value.kind === 'instrument') {
+      return { ...common, kind: 'instrument', notes, params: { ...defaultSynth(), ...(value.params ?? {}) } };
+    } else {
+      // Для сэмплера
+      return {
+        ...common,
+        kind: 'sampler',
+        notes,
+        sampleId: typeof value.sampleId === 'string' ? value.sampleId : '',
+        sampleName: typeof value.sampleName === 'string' ? value.sampleName : 'Unknown Sample',
+      };
+    }
   }
 
   return null;
@@ -309,7 +396,6 @@ function sanitizeTrack(raw: unknown, length: number): Track | null {
 function clamp01(value: unknown, fallback: number): number {
   return typeof value === 'number' ? Math.min(1, Math.max(0, value)) : fallback;
 }
-
 function clamp1(value: unknown, fallback: number): number {
   return typeof value === 'number' ? Math.min(1, Math.max(-1, value)) : fallback;
 }

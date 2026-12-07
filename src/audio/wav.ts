@@ -8,8 +8,10 @@ import { scheduleStep, stepDuration } from './schedule';
  */
 export async function renderProjectToWav(project: Project, loops = 4): Promise<Uint8Array<ArrayBuffer>> {
   const sampleRate = 44100;
+  const pattern = project.patterns.find((p) => p.id === project.activePatternId) || project.patterns[0]!;
+  
   const sd = stepDuration(project.bpm);
-  const patternSeconds = project.length * sd;
+  const patternSeconds = pattern.length * sd;
   // Хвост в 2 секунды нужен, чтобы релиз последних нот не обрезался.
   const totalSeconds = patternSeconds * loops + 2;
 
@@ -27,9 +29,10 @@ export async function renderProjectToWav(project: Project, loops = 4): Promise<U
   limiter.connect(ctx.destination);
 
   for (let loop = 0; loop < loops; loop++) {
-    for (let step = 0; step < project.length; step++) {
-      const time = 0.05 + (loop * project.length + step) * sd;
-      scheduleStep(ctx, master, project, step, time, false);
+    for (let step = 0; step < pattern.length; step++) {
+      const time = 0.05 + (loop * pattern.length + step) * sd;
+      // Передаём pattern в scheduleStep
+      scheduleStep(ctx, master, project, pattern, step, time, false);
     }
   }
 

@@ -1,8 +1,8 @@
 // Piano roll: рисование нот мышью. Координаты считаются математически, а не по DOM-ячейкам,
 // поэтому сетка — это просто фон, а ноты лежат абсолютным слоем поверх.
-import { store, isInstrument } from '../state';
+import { store } from '../state';
 import type { AudioEngine } from '../audio/engine';
-import { PITCH_HIGH, PITCH_LOW, midiToName, isBlackKey, type InstrumentTrack, type Note } from '../types';
+import { PITCH_HIGH, PITCH_LOW, midiToName, isBlackKey, type InstrumentTrack, type SamplerTrack, type Note } from '../types';
 
 const CW = 26; // ширина шага, совпадает с --cw
 const RH = 19; // высота ряда ноты, совпадает с --rh
@@ -15,6 +15,9 @@ export interface PianoRoll {
   /** Добавляет дополнительную панель (инспектор) справа от piano roll. */
   mount(element: HTMLElement): void;
 }
+
+// Объединяем типы, с которыми умеет работать Piano Roll
+type EditableTrack = InstrumentTrack | SamplerTrack;
 
 export function createPianoRoll(engine: AudioEngine): PianoRoll {
   const root = document.createElement('section');
@@ -34,7 +37,7 @@ export function createPianoRoll(engine: AudioEngine): PianoRoll {
     lengthPicker(),
     button('Очистить', () => {
       const track = store.selectedTrack;
-      if (isInstrument(track)) store.clearNotes(track.id);
+      if (isEditable(track)) store.clearNotes(track.id);
     }),
   );
   const hint = document.createElement('span');
@@ -48,6 +51,10 @@ export function createPianoRoll(engine: AudioEngine): PianoRoll {
   let lanes: HTMLElement | null = null;
   let playhead: HTMLElement | null = null;
   let currentStep = -1;
+
+  function isEditable(track: any): track is EditableTrack {
+    return track && (track.kind === 'instrument' || track.kind === 'sampler');
+  }
 
   function lengthPicker(): HTMLElement {
     const wrapField = document.createElement('span');
@@ -78,11 +85,11 @@ export function createPianoRoll(engine: AudioEngine): PianoRoll {
     playhead = null;
     lanes = null;
 
-    if (!isInstrument(track)) {
+    if (!isEditable(track)) {
       const message = document.createElement('div');
       message.className = 'empty-hint';
       message.textContent = track
-        ? `«${track.name}» — барабанная дорожка. Выберите синт-дорожку, чтобы рисовать ноты в piano roll.`
+        ? `«${track.name}» — барабанная дорожка. Выберите синт или сэмплер, чтобы рисовать ноты.`
         : 'Нет выбранной дорожки.';
       wrap.replaceChildren(message);
       return;
@@ -93,11 +100,10 @@ export function createPianoRoll(engine: AudioEngine): PianoRoll {
     setStep(currentStep);
   }
 
-  function buildRoll(track: InstrumentTrack): HTMLElement {
+  function buildRoll(track: EditableTrack): HTMLElement {
     const pr = document.createElement('div');
     pr.className = 'pr';
 
-    // Клавиши слева — прижатые (sticky), чтобы не уезжали при горизонтальной прокрутке.
     const keys = document.createElement('div');
     keys.className = 'pr-keys';
     const corner = document.createElement('div');
@@ -111,7 +117,15 @@ export function createPianoRoll(engine: AudioEngine): PianoRoll {
       if (isBlackKey(midi)) key.classList.add('black');
       if (midi % 12 === 0) key.classList.add('c');
       key.textContent = midiToName(midi);
-      key.addEventListener('click', () => engine.previewNote(track.params, midi));
+      key.addEventListener('click', () => {
+        // Для сэмплера пока просто проигрываем его без изменения питча (можно улучшить позже)
+        if (track.kind === 'instrument') {
+          engine.previewNote(track.params, midi);
+        } else {
+          // Быстрый превью сэмпла (играем с текущим питчем)
+          engine.previewNote({ osc: 'sine', osc2: 'sine', detune: 0, attack: 0.01, decay: 0.1, sustain: 0, release: 0.1, cutoff: 20000, resonance: 0, octave: 0 }, midi);
+        }
+      });
       keys.append(key);
     }
 
@@ -156,7 +170,7 @@ export function createPianoRoll(engine: AudioEngine): PianoRoll {
     return pr;
   }
 
-  function buildNote(note: Note, index: number, track: InstrumentTrack): HTMLElement {
+  function buildNote(note: Note, index: number, track: EditableTrack): HTMLElement {
     const element = document.createElement('div');
     element.className = 'note';
     element.dataset.index = String(index);
@@ -175,9 +189,9 @@ export function createPianoRoll(engine: AudioEngine): PianoRoll {
     element.style.opacity = String(0.45 + note.velocity * 0.55);
   }
 
-  function attachPointerHandlers(container: HTMLElement, track: InstrumentTrack): void {
+  function attachPointerHandlers(container: HTMLElement, track: EditableTrack): void {
     container.addEventListener('pointerdown', (event) => {
-      if (event.button === 2) return; // правая кнопка обрабатывается через contextmenu
+      if (event.button === 2) return; 
       const target = event.target as HTMLElement;
       const rect = container.getBoundingClientRect();
       const x = event.clientX - rect.left;
@@ -196,7 +210,6 @@ export function createPianoRoll(engine: AudioEngine): PianoRoll {
         return;
       }
 
-      // Клик по пустому месту — новая нота.
       const ghost = document.createElement('div');
       ghost.className = 'note';
       ghost.style.setProperty('--cell-color', track.color);
@@ -208,7 +221,10 @@ export function createPianoRoll(engine: AudioEngine): PianoRoll {
       };
       placeNote(ghost, draft);
       container.append(ghost);
-      engine.previewNote(track.params, draft.pitch, 0.18);
+      
+      if (track.kind === 'instrument') {
+        engine.previewNote(track.params, draft.pitch, 0.18);
+      }
       startDrag({ container, noteEl: ghost, note: draft, index: -1, track, mode: 'create', startX: x, startY: y, event });
     });
 
@@ -225,7 +241,7 @@ export function createPianoRoll(engine: AudioEngine): PianoRoll {
     noteEl: HTMLElement;
     note: Note;
     index: number;
-    track: InstrumentTrack;
+    track: EditableTrack;
     mode: 'move' | 'resize' | 'create';
     startX: number;
     startY: number;
@@ -265,9 +281,13 @@ export function createPianoRoll(engine: AudioEngine): PianoRoll {
         store.addNote(track.id, note);
       } else if (note.step !== origin.step || note.pitch !== origin.pitch || note.length !== origin.length) {
         store.updateNote(track.id, state.index, note);
-        engine.previewNote(track.params, note.pitch, note.length * 0.12);
+        if (track.kind === 'instrument') {
+          engine.previewNote(track.params, note.pitch, note.length * 0.12);
+        }
       } else {
-        engine.previewNote(track.params, note.pitch, note.length * 0.12);
+        if (track.kind === 'instrument') {
+          engine.previewNote(track.params, note.pitch, note.length * 0.12);
+        }
       }
     };
 

@@ -1,23 +1,36 @@
-// Планирование одного шага секвенсора. Используется и живым движком, и офлайн-экспортёром,
-// поэтому здесь нет обращений к AudioContext конкретного типа — только BaseAudioContext.
-import type { Project, Track } from '../types';
+import type { Project, Pattern, Track, AutomationPoint } from '../types';
 import { triggerDrum, click } from './drums';
 import { playNote } from './synth';
+import { playSample, getBuffer } from './sampler';
 
 export const STEPS_PER_BEAT = 4;
 
-/** Длительность одного шага (16-й ноты) в секундах. */
 export function stepDuration(bpm: number): number {
   return 60 / bpm / STEPS_PER_BEAT;
 }
 
-/** Соло работает как фильтр: если есть хотя бы одна дорожка в соло, слышны только они. */
 export function isAudible(track: Track, tracks: Track[]): boolean {
   const anySolo = tracks.some((item) => item.solo);
   return !track.mute && (!anySolo || track.solo);
 }
 
-/** Создаёт цепочку «громкость + панорама» для одного голоса и возвращает узел-приёмник. */
+function getAutomatedValue(points: AutomationPoint[] | undefined, step: number, fallback: number): number {
+  if (!points || points.length === 0) return fallback;
+  const sorted = [...points].sort((a, b) => a.step - b.step);
+  if (step <= sorted[0].step) return sorted[0].value;
+  if (step >= sorted[sorted.length - 1].step) return sorted[sorted.length - 1].value;
+
+  for (let i = 0; i < sorted.length - 1; i++) {
+    const p1 = sorted[i];
+    const p2 = sorted[i + 1];
+    if (step >= p1.step && step <= p2.step) {
+      const t = (step - p1.step) / (p2.step - p1.step);
+      return p1.value + (p2.value - p1.value) * t;
+    }
+  }
+  return fallback;
+}
+
 function voiceChain(ctx: BaseAudioContext, dest: AudioNode, volume: number, pan: number) {
   const gain = ctx.createGain();
   gain.gain.value = volume;
@@ -31,21 +44,15 @@ function voiceChain(ctx: BaseAudioContext, dest: AudioNode, volume: number, pan:
   tail.connect(dest);
   return {
     input: gain as AudioNode,
-    dispose() {
-      gain.disconnect();
-      if (tail !== gain) tail.disconnect();
-    },
+    dispose() { gain.disconnect(); if (tail !== gain) tail.disconnect(); },
   };
 }
 
-/**
- * Ставит в очередь все события шага. Свинг применяется здесь, чтобы live-режим и экспорт звучали одинаково.
- * @returns смещение свинга в секундах (нужно визуализации, чтобы не считать заново)
- */
 export function scheduleStep(
   ctx: BaseAudioContext,
   dest: AudioNode,
   project: Project,
+  pattern: Pattern,
   step: number,
   time: number,
   metronome: boolean,
@@ -58,22 +65,45 @@ export function scheduleStep(
     click(ctx, dest, at, step % (STEPS_PER_BEAT * 4) === 0, () => undefined);
   }
 
-  for (const track of project.tracks) {
-    if (!isAudible(track, project.tracks)) continue;
+  for (const track of pattern.tracks) {
+    if (!isAudible(track, pattern.tracks)) continue;
+
+    // Вычисляем автоматизированные значения для текущего шага
+    const autoVol = getAutomatedValue(track.automation?.volume, step, track.volume);
+    // Панорама в модели от -1 до 1. Приводим к 0..1 для интерполяции, затем обратно.
+    const currentPan = (track.pan + 1) / 2;
+    const autoPanNorm = getAutomatedValue(track.automation?.pan, step, currentPan);
+    const autoPan = autoPanNorm * 2 - 1; 
 
     if (track.kind === 'drum') {
       if (!track.steps[step]) continue;
-      const chain = voiceChain(ctx, dest, track.volume, track.pan);
+      const chain = voiceChain(ctx, dest, autoVol, autoPan);
       triggerDrum(ctx, chain.input, track.voice, at, 1, () => chain.dispose());
       continue;
     }
 
+    if (track.kind === 'sampler') {
+      const buffer = getBuffer(track.sampleId);
+      if (!buffer) continue;
+
+      for (const note of track.notes) {
+        if (note.step !== step) continue;
+        const chain = voiceChain(ctx, dest, autoVol, autoPan);
+        // В schedule.ts, внутри цикла for (const note of track.notes):
+        playSample(ctx, chain.input, buffer, at, note.pitch, note.velocity, () => chain.dispose());
+      }
+      continue;
+    }
+
+    // Автоматизация фильтра для синтезатора
+    const autoCutoff = getAutomatedValue(track.automation?.cutoff, step, track.params.cutoff);
+    const modifiedParams = { ...track.params, cutoff: autoCutoff };
+
     for (const note of track.notes) {
       if (note.step !== step) continue;
-      const chain = voiceChain(ctx, dest, track.volume, track.pan);
-      playNote(ctx, chain.input, track.params, note.pitch, at, note.length * sd, note.velocity, () => chain.dispose());
+      const chain = voiceChain(ctx, dest, autoVol, autoPan);
+      playNote(ctx, chain.input, modifiedParams, note.pitch, at, note.length * sd, note.velocity, () => chain.dispose());
     }
   }
-
   return swingOffset;
 }

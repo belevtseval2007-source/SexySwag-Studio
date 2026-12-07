@@ -55,7 +55,39 @@ export function createTopbar(engine: AudioEngine, actions: FileActions): Topbar 
     option.textContent = `${value} шагов`;
     length.appendChild(option);
   }
-  length.value = String(store.project.length);
+  // ИСПРАВЛЕНИЕ: используем store.length вместо store.project.length
+  length.value = String(store.length);
+
+  // === НОВОЕ: Управление сценами и паттернами ===
+  const sceneSelect = document.createElement('select');
+  sceneSelect.title = 'Активная сцена';
+
+  const btnAddScene = document.createElement('button');
+  btnAddScene.textContent = '+ Сцена';
+  btnAddScene.className = 'mini';
+  btnAddScene.title = 'Создать новую сцену';
+  btnAddScene.onclick = () => store.addScene();
+
+  const patternSelect = document.createElement('select');
+  patternSelect.title = 'Активный паттерн';
+
+  const btnAddPattern = document.createElement('button');
+  btnAddPattern.textContent = '+ Паттерн';
+  btnAddPattern.className = 'mini';
+  btnAddPattern.title = 'Создать новый паттерн';
+  btnAddPattern.onclick = () => store.addPattern();
+
+  const btnChainPattern = document.createElement('button');
+  btnChainPattern.textContent = 'В цепочку';
+  btnChainPattern.className = 'mini';
+  btnChainPattern.title = 'Добавить текущий паттерн в конец текущей сцены';
+  btnChainPattern.onclick = () => {
+    const scene = store.project.scenes.find((s) => s.id === store.project.activeSceneId);
+    if (scene) {
+      scene.sequence.push(store.project.activePatternId);
+      store.switchScene(scene.id);
+    }
+  };
 
   const position = document.createElement('div');
   position.className = 'position';
@@ -92,6 +124,13 @@ export function createTopbar(engine: AudioEngine, actions: FileActions): Topbar 
   });
   length.addEventListener('change', () => store.setLength(Number(length.value)));
 
+  sceneSelect.addEventListener('change', (e) => {
+    store.switchScene((e.target as HTMLSelectElement).value);
+  });
+  patternSelect.addEventListener('change', (e) => {
+    store.switchPattern((e.target as HTMLSelectElement).value);
+  });
+
   root.append(
     brand,
     play,
@@ -102,8 +141,12 @@ export function createTopbar(engine: AudioEngine, actions: FileActions): Topbar 
     field('Свинг', swing),
     field('Длина', length),
     field('Мастер', master),
+    field('Сцена', sceneSelect),
+    btnAddScene,
+    field('Паттерн', patternSelect),
+    btnAddPattern,
+    btnChainPattern,
     position,
-    document.createElement('div'),
   );
   const spacer = document.createElement('div');
   spacer.className = 'spacer';
@@ -119,10 +162,36 @@ export function createTopbar(engine: AudioEngine, actions: FileActions): Topbar 
     if (document.activeElement !== bpm) bpm.value = String(store.project.bpm);
     swing.value = String(store.project.swing);
     master.value = String(store.project.master);
-    length.value = String(store.project.length);
+    
+    // ИСПРАВЛЕНИЕ: используем store.length
+    length.value = String(store.length);
+    
     metro.classList.toggle('on', engine.metronome);
+
+    // Обновляем списки сцен и паттернов
+    sceneSelect.innerHTML = '';
+    for (const scene of store.project.scenes) {
+      const opt = document.createElement('option');
+      opt.value = scene.id;
+      opt.textContent = `${scene.name} (${scene.sequence.length} шагов)`;
+      if (scene.id === store.project.activeSceneId) opt.selected = true;
+      sceneSelect.appendChild(opt);
+    }
+
+    patternSelect.innerHTML = '';
+    for (const pattern of store.project.patterns) {
+      const opt = document.createElement('option');
+      opt.value = pattern.id;
+      opt.textContent = pattern.name;
+      if (pattern.id === store.project.activePatternId) opt.selected = true;
+      patternSelect.appendChild(opt);
+    }
+
     reflect();
   }
+
+  // Сразу заполняем списки при создании
+  syncFromStore();
 
   return {
     element: root,

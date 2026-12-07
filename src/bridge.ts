@@ -12,12 +12,20 @@ export interface OpenResult {
   error?: string;
 }
 
+export interface SampleResult {
+  canceled: boolean;
+  data?: string;
+  name?: string;
+  error?: string;
+}
+
 export type MenuCommand = 'new' | 'open' | 'save' | 'saveAs' | 'export' | 'togglePlay';
 
 export interface StudioBridge {
   saveProject(json: string, suggestedName?: string): Promise<SaveResult>;
   openProject(): Promise<OpenResult>;
   exportWav(bytes: Uint8Array, suggestedName?: string): Promise<SaveResult>;
+  openSample(): Promise<SampleResult>;
   onMenu(callback: (command: MenuCommand) => void): void;
 }
 

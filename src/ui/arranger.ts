@@ -2,7 +2,9 @@
 // Сетка перерисовывается целиком при изменении проекта — это дёшево (сотни div) и проще, чем точечные патчи.
 import { store, isInstrument } from '../state';
 import type { AudioEngine } from '../audio/engine';
-import { DRUM_VOICES, type DrumVoice, type Track } from '../types';
+import { DRUM_VOICES, type DrumVoice, type Track, type AutomationParam, makeId } from '../types';
+import { bridge } from '../bridge';
+import { loadSample } from '../audio/sampler';
 
 export interface Arranger {
   element: HTMLElement;
@@ -33,6 +35,37 @@ export function createArranger(engine: AudioEngine): Arranger {
   scroll.append(rows, playhead);
   root.append(head, scroll);
 
+  // Текущий режим редактирования
+  let editMode: 'steps' | AutomationParam = 'steps';
+
+  const spacer = document.createElement('div');
+  spacer.className = 'spacer';
+  head.prepend(spacer);
+
+  // Кнопки переключения режимов
+  const modeButtons: HTMLButtonElement[] = [];
+  function addModeButton(label: string, mode: 'steps' | AutomationParam) {
+    const btn = button(label, () => {
+      editMode = mode;
+      updateModeButtons();
+      render();
+    });
+    modeButtons.push(btn);
+    head.append(btn);
+  }
+
+  addModeButton('Шаги', 'steps');
+  addModeButton('Громкость', 'volume');
+  addModeButton('Панорама', 'pan');
+  addModeButton('Фильтр', 'cutoff');
+
+  function updateModeButtons() {
+    modeButtons.forEach((btn, i) => {
+      const modes: ('steps' | AutomationParam)[] = ['steps', 'volume', 'pan', 'cutoff'];
+      btn.classList.toggle('primary', modes[i] === editMode);
+    });
+  }
+
   head.append(
     title('Дорожки'),
     addPicker('Добавить ударные', DRUM_VOICES, (value) => {
@@ -40,12 +73,34 @@ export function createArranger(engine: AudioEngine): Arranger {
       engine.previewDrum(value as DrumVoice);
     }),
     button('＋ Синт', () => store.addInstrumentTrack()),
+    button('＋ Сэмплер', () => void addSampler()),
     button('Очистить выбранную', () => clearSelected()),
   );
 
-  const spacer = document.createElement('div');
-  spacer.className = 'spacer';
-  head.prepend(spacer);
+  async function addSampler(): Promise<void> {
+    const api = bridge();
+    if (!api) {
+      alert('Загрузка сэмплов доступна только в Electron');
+      return;
+    }
+    
+    const res = await api.openSample();
+    if (res.canceled || !res.data || !res.name) return;
+    
+    const sampleId = makeId();
+    try {
+      localStorage.setItem(`sexyswag:sample:${sampleId}`, res.data);
+    } catch {
+      alert('Не хватает памяти для сохранения сэмпла');
+      return;
+    }
+    
+    // Декодируем и загружаем в движок
+    const ctx = new AudioContext();
+    await loadSample(ctx, sampleId, res.data);
+    
+    store.addSamplerTrack(res.name, sampleId);
+  }
 
   function clearSelected(): void {
     const track = store.selectedTrack;
@@ -58,11 +113,19 @@ export function createArranger(engine: AudioEngine): Arranger {
     rows.replaceChildren();
     for (const track of store.tracks) rows.append(buildRow(track));
     positionPlayhead(currentStep);
+    updateModeButtons();
   }
 
   function buildRow(track: Track): HTMLElement {
-    const row = document.createElement('div');
-    row.className = `row${track.id === store.selectedTrackId ? ' selected' : ''}`;
+    const container = document.createElement('div');
+    container.className = `row${track.id === store.selectedTrackId ? ' selected' : ''}`;
+    container.style.flexDirection = 'column'; // Чтобы холст был под дорожкой
+
+    // --- ВЕРХНЯЯ ЧАСТЬ ДОРОЖКИ ---
+    const rowMain = document.createElement('div');
+    rowMain.style.display = 'flex';
+    rowMain.style.alignItems = 'stretch';
+    rowMain.style.height = '42px';
 
     const rowhead = document.createElement('div');
     rowhead.className = 'rowhead';
@@ -89,7 +152,7 @@ export function createArranger(engine: AudioEngine): Arranger {
     sub.className = 'sub';
 
     const kind = document.createElement('span');
-    kind.textContent = track.kind === 'drum' ? 'ударные' : 'синт';
+    kind.textContent = track.kind === 'drum' ? 'ударные' : (track.kind === 'sampler' ? 'сэмплер' : 'синт');
     sub.append(kind);
 
     const mute = document.createElement('button');
@@ -140,12 +203,15 @@ export function createArranger(engine: AudioEngine): Arranger {
     });
 
     rowhead.append(up, down, remove);
-    row.append(rowhead);
+    rowMain.append(rowhead);
+
+    // --- СЕТКА ШАГОВ ---
+    const cells = document.createElement('div');
+    cells.className = 'cells';
+    cells.style.setProperty('--cell-color', track.color);
+    cells.style.display = editMode === 'steps' ? 'flex' : 'none';
 
     if (track.kind === 'drum') {
-      const cells = document.createElement('div');
-      cells.className = 'cells';
-      cells.style.setProperty('--cell-color', track.color);
       for (let step = 0; step < store.length; step++) {
         const cell = document.createElement('div');
         cell.className = 'cell';
@@ -159,21 +225,134 @@ export function createArranger(engine: AudioEngine): Arranger {
         });
         cells.append(cell);
       }
-      row.append(cells);
+      rowMain.append(cells);
     } else {
       const hint = document.createElement('div');
       hint.className = 'cells';
       const label = document.createElement('div');
       label.className = 'empty-hint';
-      label.textContent = `${track.notes.length} нот — редактируется в piano roll ниже`;
+      label.textContent = track.kind === 'sampler'
+        ? `Сэмплер: ${track.sampleName} — редактируется в piano roll`
+        : `${track.notes.length} нот — редактируется в piano roll ниже`;
       label.style.padding = '6px 12px';
       label.style.cursor = 'pointer';
       label.addEventListener('click', () => store.select(track.id));
       hint.append(label);
-      row.append(hint);
+      rowMain.append(hint);
     }
 
-    return row;
+    container.append(rowMain);
+
+    // --- ХОЛСТ АВТОМАТИЗАЦИИ ---
+    if (editMode !== 'steps') {
+      const canvasWrap = document.createElement('div');
+      canvasWrap.style.marginLeft = `${HEAD}px`; 
+      canvasWrap.style.position = 'relative';
+      canvasWrap.style.height = '48px';
+      canvasWrap.style.background = 'rgba(0,0,0,0.2)';
+      canvasWrap.style.borderTop = '1px solid var(--line)';
+
+      const canvas = document.createElement('canvas');
+      canvas.width = store.length * (CW + 2); 
+      canvas.height = 48;
+      canvas.style.display = 'block';
+      canvas.style.cursor = 'crosshair';
+      
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return container;
+
+      const points = track.automation[editMode] || [];
+      const stepWidth = canvas.width / store.length;
+
+      function draw() {
+        if (!ctx) return;
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        ctx.strokeStyle = 'rgba(255,255,255,0.05)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        for (let i = 0; i <= store.length; i += 4) {
+          const x = i * stepWidth;
+          ctx.moveTo(x, 0);
+          ctx.lineTo(x, canvas.height);
+        }
+        ctx.stroke();
+
+        if (points.length === 0) return;
+
+        ctx.beginPath();
+        ctx.strokeStyle = track.color;
+        ctx.lineWidth = 2;
+
+        if (points[0].step > 0) {
+          const y = canvas.height - points[0].value * canvas.height;
+          ctx.moveTo(0, y);
+        }
+
+        for (const p of points) {
+          const x = p.step * stepWidth;
+          const y = canvas.height - p.value * canvas.height;
+          ctx.lineTo(x, y);
+        }
+
+        if (points[points.length - 1].step < store.length - 1) {
+          const y = canvas.height - points[points.length - 1].value * canvas.height;
+          ctx.lineTo(canvas.width, y);
+        }
+        ctx.stroke();
+
+        for (const p of points) {
+          const x = p.step * stepWidth;
+          const y = canvas.height - p.value * canvas.height;
+          ctx.beginPath();
+          ctx.arc(x, y, 4, 0, Math.PI * 2);
+          ctx.fillStyle = track.color;
+          ctx.fill();
+          ctx.strokeStyle = '#fff';
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        }
+      }
+      draw();
+
+      let isDrawing = false;
+      canvas.onpointerdown = (e) => {
+        isDrawing = true;
+        const rect = canvas.getBoundingClientRect();
+        const x = e.clientX - rect.left;
+        const y = e.clientY - rect.top;
+
+        const step = Math.round((x / rect.width) * store.length);
+        let value = 1 - (y / rect.height);
+        value = Math.max(0, Math.min(1, value));
+
+        if (e.button === 2) {
+          store.removeAutomationPoint(track.id, editMode as AutomationParam, step);
+        } else {
+          store.addAutomationPoint(track.id, editMode as AutomationParam, step, value);
+        }
+      };
+      
+      canvas.onpointermove = (e) => {
+        if (!isDrawing) return;
+        const rect = canvas.getBoundingClientRect();
+        const x = e.clientX - rect.left;
+        const y = e.clientY - rect.top;
+        const step = Math.round((x / rect.width) * store.length);
+        let value = 1 - (y / rect.height);
+        value = Math.max(0, Math.min(1, value));
+        store.addAutomationPoint(track.id, editMode as AutomationParam, step, value);
+      };
+
+      canvas.onpointerup = () => { isDrawing = false; };
+      canvas.onpointerleave = () => { isDrawing = false; };
+      canvas.oncontextmenu = (e) => e.preventDefault();
+
+      canvasWrap.append(canvas);
+      container.append(canvasWrap);
+    }
+
+    return container;
   }
 
   let currentStep = -1;

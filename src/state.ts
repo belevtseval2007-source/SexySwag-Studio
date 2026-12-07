@@ -8,11 +8,16 @@ import {
   emptyProject,
   makeDrumTrack,
   makeInstrumentTrack,
+  makeSamplerTrack,
+  makeId,
   sanitizeProject,
+  type AutomationParam,
   type DrumTrack,
   type DrumVoice,
   type InstrumentTrack,
+  type SamplerTrack,
   type Note,
+  type Pattern,
   type Project,
   type SynthParams,
   type Track,
@@ -27,6 +32,10 @@ export function isInstrument(track: Track | null | undefined): track is Instrume
   return !!track && track.kind === 'instrument';
 }
 
+export function isSampler(track: Track | null | undefined): track is SamplerTrack {
+  return !!track && track.kind === 'sampler';
+}
+
 export class Store {
   project: Project;
   selectedTrackId: string;
@@ -38,7 +47,21 @@ export class Store {
 
   constructor() {
     this.project = loadSaved() ?? demoProject();
-    this.selectedTrackId = this.project.tracks[0]?.id ?? '';
+    this.selectedTrackId = this.activePattern.tracks[0]?.id ?? '';
+  }
+
+  // --- Геттеры для активного паттерна (обратная совместимость) ---
+
+  get activePattern(): Pattern {
+    return this.project.patterns.find((p) => p.id === this.project.activePatternId) || this.project.patterns[0]!;
+  }
+
+  get tracks(): Track[] {
+    return this.activePattern.tracks;
+  }
+
+  get length(): number {
+    return this.activePattern.length;
   }
 
   subscribe(listener: Listener): () => void {
@@ -59,16 +82,8 @@ export class Store {
     }, 600);
   }
 
-  get tracks(): Track[] {
-    return this.project.tracks;
-  }
-
-  get length(): number {
-    return this.project.length;
-  }
-
   trackById(id: string): Track | undefined {
-    return this.project.tracks.find((track) => track.id === id);
+    return this.tracks.find((track) => track.id === id);
   }
 
   get selectedTrack(): Track | undefined {
@@ -82,7 +97,7 @@ export class Store {
 
   replaceProject(project: Project): void {
     this.project = project;
-    this.selectedTrackId = project.tracks[0]?.id ?? '';
+    this.selectedTrackId = this.activePattern.tracks[0]?.id ?? '';
     this.changed();
   }
 
@@ -93,9 +108,9 @@ export class Store {
 
   setLength(length: number): void {
     if (!LENGTHS.includes(length as (typeof LENGTHS)[number])) return;
-    const old = this.project.length;
-    this.project.length = length;
-    for (const track of this.project.tracks) {
+    const old = this.length;
+    this.activePattern.length = length;
+    for (const track of this.tracks) {
       if (track.kind === 'drum') {
         const steps = new Array<boolean>(length).fill(false);
         for (let i = 0; i < Math.min(old, length); i++) steps[i] = track.steps[i] ?? false;
@@ -123,39 +138,47 @@ export class Store {
   }
 
   addDrumTrack(voice: DrumVoice): void {
-    const color = TRACK_COLORS[this.project.tracks.length % TRACK_COLORS.length] as string;
-    const track = makeDrumTrack(voiceName(voice), voice, this.project.length, color);
-    this.project.tracks.push(track);
+    const color = TRACK_COLORS[this.tracks.length % TRACK_COLORS.length] as string;
+    const track = makeDrumTrack(voiceName(voice), voice, this.length, color);
+    this.tracks.push(track);
     this.selectedTrackId = track.id;
     this.changed();
   }
 
   addInstrumentTrack(params?: Partial<SynthParams>): void {
-    const color = TRACK_COLORS[this.project.tracks.length % TRACK_COLORS.length] as string;
+    const color = TRACK_COLORS[this.tracks.length % TRACK_COLORS.length] as string;
     const track = makeInstrumentTrack(`Синт ${this.countInstruments() + 1}`, color, params);
-    this.project.tracks.push(track);
+    this.tracks.push(track);
+    this.selectedTrackId = track.id;
+    this.changed();
+  }
+
+  addSamplerTrack(name: string, sampleId: string): void {
+    const color = TRACK_COLORS[this.tracks.length % TRACK_COLORS.length] as string;
+    const track = makeSamplerTrack(name, color, sampleId, name);
+    this.tracks.push(track);
     this.selectedTrackId = track.id;
     this.changed();
   }
 
   private countInstruments(): number {
-    return this.project.tracks.filter((track) => track.kind === 'instrument').length;
+    return this.tracks.filter((track) => track.kind === 'instrument').length;
   }
 
   removeTrack(id: string): void {
-    const index = this.project.tracks.findIndex((track) => track.id === id);
-    if (index === -1 || this.project.tracks.length <= 1) return;
-    this.project.tracks.splice(index, 1);
-    if (this.selectedTrackId === id) this.selectedTrackId = (this.project.tracks[0] as Track).id;
+    const index = this.tracks.findIndex((track) => track.id === id);
+    if (index === -1 || this.tracks.length <= 1) return;
+    this.tracks.splice(index, 1);
+    if (this.selectedTrackId === id) this.selectedTrackId = (this.tracks[0] as Track).id;
     this.changed();
   }
 
   moveTrack(id: string, direction: -1 | 1): void {
-    const index = this.project.tracks.findIndex((track) => track.id === id);
+    const index = this.tracks.findIndex((track) => track.id === id);
     const target = index + direction;
-    if (index === -1 || target < 0 || target >= this.project.tracks.length) return;
-    const [track] = this.project.tracks.splice(index, 1);
-    if (track) this.project.tracks.splice(target, 0, track);
+    if (index === -1 || target < 0 || target >= this.tracks.length) return;
+    const [track] = this.tracks.splice(index, 1);
+    if (track) this.tracks.splice(target, 0, track);
     this.changed();
   }
 
@@ -203,7 +226,7 @@ export class Store {
   clearTrackSteps(id: string): void {
     const track = this.trackById(id) as DrumTrack | undefined;
     if (track && track.kind === 'drum') {
-      track.steps = new Array(this.project.length).fill(false);
+      track.steps = new Array(this.length).fill(false);
       this.changed();
     }
   }
@@ -217,28 +240,28 @@ export class Store {
 
   addNote(id: string, note: Note): void {
     const track = this.trackById(id);
-    if (!track || track.kind !== 'instrument') return;
+    if (!track || (track.kind !== 'instrument' && track.kind !== 'sampler')) return;
     track.notes.push(note);
     this.changed();
   }
 
   updateNote(id: string, index: number, patch: Partial<Note>): void {
     const track = this.trackById(id);
-    if (!track || track.kind !== 'instrument' || !track.notes[index]) return;
+    if (!track || (track.kind !== 'instrument' && track.kind !== 'sampler') || !track.notes[index]) return;
     Object.assign(track.notes[index], patch);
     this.changed();
   }
 
   removeNote(id: string, index: number): void {
     const track = this.trackById(id);
-    if (!track || track.kind !== 'instrument') return;
+    if (!track || (track.kind !== 'instrument' && track.kind !== 'sampler')) return;
     track.notes.splice(index, 1);
     this.changed();
   }
 
   clearNotes(id: string): void {
     const track = this.trackById(id);
-    if (track && track.kind === 'instrument') {
+    if (track && (track.kind === 'instrument' || track.kind === 'sampler')) {
       track.notes = [];
       this.changed();
     }
@@ -252,6 +275,100 @@ export class Store {
   /** Сериализация для сохранения в файл. */
   toJSON(): string {
     return JSON.stringify(this.project, null, 2);
+  }
+
+  // --- Управление паттернами ---
+
+  switchPattern(patternId: string): void {
+    if (this.project.patterns.some((p) => p.id === patternId)) {
+      this.project.activePatternId = patternId;
+      this.selectedTrackId = this.activePattern.tracks[0]?.id ?? '';
+      this.changed();
+    }
+  }
+
+  addPattern(): void {
+    const newId = makeId();
+    this.project.patterns.push({
+      id: newId,
+      name: `Паттерн ${this.project.patterns.length + 1}`,
+      length: 16,
+      tracks: [makeDrumTrack('Кик', 'kick', 16, TRACK_COLORS[0] as string)]
+    });
+    this.switchPattern(newId);
+  }
+
+  removePattern(patternId: string): void {
+    if (this.project.patterns.length <= 1) return;
+    const index = this.project.patterns.findIndex((p) => p.id === patternId);
+    if (index === -1) return;
+    this.project.patterns.splice(index, 1);
+    
+    // Удаляем паттерн из всех сцен
+    for (const scene of this.project.scenes) {
+      scene.sequence = scene.sequence.filter((id) => id !== patternId);
+    }
+
+    if (this.project.activePatternId === patternId) {
+      this.project.activePatternId = this.project.patterns[0]!.id;
+      this.selectedTrackId = this.activePattern.tracks[0]?.id ?? '';
+    }
+    this.changed();
+  }
+
+  // --- Управление сценами ---
+
+  switchScene(sceneId: string): void {
+    if (this.project.scenes.some((s) => s.id === sceneId)) {
+      this.project.activeSceneId = sceneId;
+      this.changed();
+    }
+  }
+
+  addScene(): void {
+    const newId = makeId();
+    this.project.scenes.push({
+      id: newId,
+      name: `Сцена ${this.project.scenes.length + 1}`,
+      sequence: [this.project.activePatternId]
+    });
+    this.switchScene(newId);
+  }
+
+  // --- Управление автоматизацией ---
+
+  addAutomationPoint(trackId: string, param: AutomationParam, step: number, value: number): void {
+    const track = this.trackById(trackId);
+    if (!track) return;
+    if (!track.automation[param]) track.automation[param] = [];
+    
+    const list = track.automation[param]!;
+    const existingIndex = list.findIndex((p) => p.step === step);
+    
+    if (existingIndex !== -1) {
+      list[existingIndex].value = Math.min(1, Math.max(0, value));
+    } else {
+      list.push({ step, value: Math.min(1, Math.max(0, value)) });
+    }
+    
+    list.sort((a, b) => a.step - b.step);
+    this.changed();
+  }
+
+  removeAutomationPoint(trackId: string, param: AutomationParam, step: number): void {
+    const track = this.trackById(trackId);
+    if (!track || !track.automation[param]) return;
+    
+    track.automation[param] = track.automation[param]!.filter((p) => p.step !== step);
+    this.changed();
+  }
+
+  clearAutomation(trackId: string, param: AutomationParam): void {
+    const track = this.trackById(trackId);
+    if (!track) return;
+    
+    track.automation[param] = [];
+    this.changed();
   }
 }
 

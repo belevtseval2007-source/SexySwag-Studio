@@ -1,5 +1,5 @@
 // Главный процесс Electron: создаёт окно, меню и отвечает за работу с файлами.
-//Renderer-процесс не имеет прямого доступа к дискус — только через IPC из preload.cjs.
+// Renderer-процесс не имеет прямого доступа к диску — только через IPC из preload.cjs.
 const { app, BrowserWindow, Menu, dialog, ipcMain } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
@@ -12,6 +12,7 @@ const SMOKE_TEST = process.argv.includes('--smoke-test');
 
 const PROJECT_FILTER = { name: 'Проект Sexyswag Studio (*.swagjson)', extensions: ['swagjson', 'json'] };
 const WAV_FILTER = { name: 'Аудио WAV (*.wav)', extensions: ['wav'] };
+const AUDIO_FILTER = { name: 'Аудио файлы (*.wav, *.mp3, *.ogg)', extensions: ['wav', 'mp3', 'ogg'] };
 
 /** @type {BrowserWindow | null} */
 let mainWindow = null;
@@ -175,6 +176,27 @@ ipcMain.handle('audio:exportWav', async (_event, bytes, suggestedName) => {
   if (canceled || !filePath) return { saved: false };
   fs.writeFileSync(filePath, Buffer.from(bytes));
   return { saved: true, filePath };
+});
+
+// === НОВОЕ: Загрузка аудио-сэмплов ===
+ipcMain.handle('sample:open', async () => {
+  const { canceled, filePaths } = await dialog.showOpenDialog({
+    title: 'Выберите сэмпл',
+    filters: [AUDIO_FILTER],
+    properties: ['openFile'],
+  });
+  if (canceled || filePaths.length === 0) return { canceled: true };
+  
+  try {
+    const data = fs.readFileSync(filePaths[0]);
+    return { 
+      canceled: false, 
+      data: data.toString('base64'), 
+      name: path.basename(filePaths[0]) 
+    };
+  } catch (error) {
+    return { canceled: false, error: String(error) };
+  }
 });
 
 app.whenReady().then(() => {

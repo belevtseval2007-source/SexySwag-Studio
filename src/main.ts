@@ -41,11 +41,9 @@ pianoRoll.mount(inspector.element);
 let splitInstance: Split.Instance | null = null;
 const panelVisibility = { arranger: true, pianoroll: true, mixer: true };
 
-// 1. Создаем контейнер для ресайза
 const workspace = document.createElement('div');
 workspace.id = 'workspace';
 
-// 2. Даем панелям ID и собираем DOM
 arranger.element.id = 'panel-arranger';
 pianoRoll.element.id = 'panel-pianoroll';
 mixer.element.id = 'panel-mixer';
@@ -53,7 +51,6 @@ mixer.element.id = 'panel-mixer';
 workspace.append(arranger.element, pianoRoll.element, mixer.element);
 app.append(topbar.element, workspace);
 
-// 3. Добавляем раздел "Окна" в Topbar
 const viewControls = document.createElement('div');
 viewControls.className = 'field';
 viewControls.style.marginLeft = '12px';
@@ -72,7 +69,6 @@ btnMixer.addEventListener('click', () => togglePanel('mixer'));
 viewControls.append(btnPR, btnMixer);
 topbar.element.appendChild(viewControls);
 
-// 4. Функция обновления сплиттера (вызывается при открытии/закрытии окон)
 function updateLayout() {
   if (splitInstance) {
     splitInstance.destroy();
@@ -89,17 +85,15 @@ function updateLayout() {
   (document.getElementById('panel-mixer') as HTMLElement).style.display = panelVisibility.mixer ? 'flex' : 'none';
 
   if (active.length > 1) {
-    // Если открыто больше одного окна — включаем сплиттер
     splitInstance = Split(active, {
       direction: 'vertical',
-      sizes: active.map((_, i) => i === 0 ? 50 : 50 / (active.length - 1)), // Arranger занимает 50%, остальные делят остаток
-      minSize: active.map(s => s === '#panel-arranger' ? 200 : 0), // Arranger минимум 200px, остальные можно тянуть в 0
+      sizes: active.map((_, i) => i === 0 ? 50 : 50 / (active.length - 1)),
+      minSize: active.map(s => s === '#panel-arranger' ? 200 : 0),
       gutterSize: 8,
       cursor: 'row-resize',
       onDrag: () => window.dispatchEvent(new Event('resize'))
     });
   } else if (active.length === 1) {
-    // Если осталось одно окно (Arranger) — оно на весь экран
     const el = document.querySelector(active[0]) as HTMLElement;
     el.style.height = '100%';
     el.style.flex = '1';
@@ -107,12 +101,11 @@ function updateLayout() {
 }
 
 function togglePanel(id: 'pianoroll' | 'mixer' | 'arranger') {
-  if (id === 'arranger') return; // Главное окно нельзя закрыть
+  if (id === 'arranger') return;
   panelVisibility[id] = !panelVisibility[id];
   updateLayout();
 }
 
-// 5. Добавляем кнопки "Свернуть" и "Закрыть" в заголовки панелей
 function addWindowControls(element: HTMLElement, id: 'pianoroll' | 'mixer', canClose: boolean) {
   const head = element.querySelector('.panel-head');
   if (!head) return;
@@ -149,7 +142,6 @@ function addWindowControls(element: HTMLElement, id: 'pianoroll' | 'mixer', canC
 addWindowControls(pianoRoll.element, 'pianoroll', true);
 addWindowControls(mixer.element, 'mixer', true);
 
-// 6. Горячие клавиши
 window.addEventListener('keydown', (e) => {
   if (e.ctrlKey || e.metaKey) {
     if (e.code === 'Digit2') { e.preventDefault(); togglePanel('pianoroll'); }
@@ -157,14 +149,9 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
-// Инициализация интерфейса
 updateLayout();
+document.body.append(toast, busy); // Убрал дубль
 
-document.body.append(toast, busy);
-
-document.body.append(toast, busy);
-
-// Любая правка проекта перерисовывает панели.
 store.subscribe(() => {
   render();
   topbar.syncFromStore();
@@ -178,12 +165,11 @@ function render(): void {
 }
 
 window.addEventListener('resize', () => {
-   // логика перерисовки (например, this.render() или обновление canvas.width)
+  // Автоматический ресайз обрабатывается CSS (flex), но если понадобится canvas-перерисовка, она будет здесь.
 });
 
 render();
 
-// Подсветка текущего шага во всех панелях.
 engine.onStep = (step) => {
   arranger.setStep(step);
   pianoRoll.setStep(step);
@@ -249,7 +235,6 @@ async function saveProject(forceDialog: boolean): Promise<void> {
 
 async function exportWav(): Promise<void> {
   busy.classList.add('show');
-  // Даём браузеру отрисовать индикатор перед блокирующим рендером.
   await new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
   try {
     const bytes = await renderProjectToWav(store.project, 4);
@@ -268,8 +253,6 @@ async function exportWav(): Promise<void> {
     busy.classList.remove('show');
   }
 }
-
-// --- Запасной путь для запуска в обычном браузере (без Electron) ---
 
 function pickFile(onText: (text: string) => void): void {
   const input = document.createElement('input');
@@ -297,8 +280,6 @@ function downloadBlob(blob: Blob, fileName: string): void {
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
-
-// --- Мелочи интерфейса ---
 
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -332,72 +313,41 @@ document.addEventListener('keydown', (event) => {
   if (!meta) return;
 
   switch (event.code) {
-    case 'KeyS':
-      event.preventDefault();
-      void saveProject(event.shiftKey);
-      break;
-    case 'KeyO':
-      event.preventDefault();
-      void openProject();
-      break;
-    case 'KeyN':
-      event.preventDefault();
-      newProject();
-      break;
-    case 'KeyE':
-      event.preventDefault();
-      void exportWav();
-      break;
-    default:
-      break;
+    case 'KeyS': event.preventDefault(); void saveProject(event.shiftKey); break;
+    case 'KeyO': event.preventDefault(); void openProject(); break;
+    case 'KeyN': event.preventDefault(); newProject(); break;
+    case 'KeyE': event.preventDefault(); void exportWav(); break;
+    default: break;
   }
 });
 
-// Самопроверка для смоук-теста: доступна только при запуске с ?selftest=1.
-// Рендерит один повтор проекта в памяти и возвращает заголовок WAV — так проверяется
-// весь путь экспорта без записи файла на диск.
 if (new URLSearchParams(window.location.search).has('selftest')) {
   window.__selftest = async () => {
     const bytes = await renderProjectToWav(store.project, 1);
     const view = new DataView(bytes.buffer);
     const json = store.toJSON();
-    // Сериализую → распарсю через санитайзер → сравню метрики.
     const parsed = sanitizeProject(JSON.parse(json));
-    const tracks = parsed ? parsed.tracks.length : 0;
-    const notes = parsed ? parsed.tracks.reduce((s, t) => s + (t.kind === 'instrument' ? t.notes.length : 0), 0) : 0;
-    const steps = parsed ? parsed.tracks.reduce((s, t) => s + (t.kind === 'drum' ? t.steps.filter(Boolean).length : 0), 0) : 0;
+    const tracks = parsed ? parsed.patterns[0]?.tracks.length ?? 0 : 0;
+    const notes = parsed ? parsed.patterns[0]?.tracks.reduce((s, t) => s + (t.kind === 'instrument' ? t.notes.length : 0), 0) ?? 0 : 0;
+    const steps = parsed ? parsed.patterns[0]?.tracks.reduce((s, t) => s + (t.kind === 'drum' ? t.steps.filter(Boolean).length : 0), 0) ?? 0 : 0;
     return {
       header: String.fromCharCode(bytes[0] ?? 0, bytes[1] ?? 0, bytes[2] ?? 0, bytes[3] ?? 0),
       size: bytes.length,
       sampleRate: view.getUint32(24, true),
       seconds: (bytes.length - 44) / (view.getUint32(28, true) || 1),
-      roundTrip: { ok: parsed ? tracks === store.project.tracks.length : false, tracks, notes, steps },
+      roundTrip: { ok: parsed ? tracks === store.tracks.length : false, tracks, notes, steps },
     };
   };
 }
 
-// Команды из системного меню Electron.
 bridge()?.onMenu((command: MenuCommand) => {
   switch (command) {
-    case 'new':
-      newProject();
-      break;
-    case 'open':
-      void openProject();
-      break;
-    case 'save':
-      void saveProject(false);
-      break;
-    case 'saveAs':
-      void saveProject(true);
-      break;
-    case 'export':
-      void exportWav();
-      break;
-    case 'togglePlay':
-      engine.toggle();
-      break;
-    default:
-      break;
+    case 'new': newProject(); break;
+    case 'open': void openProject(); break;
+    case 'save': void saveProject(false); break;
+    case 'saveAs': void saveProject(true); break;
+    case 'export': void exportWav(); break;
+    case 'togglePlay': engine.toggle(); break;
+    default: break;
   }
 });
