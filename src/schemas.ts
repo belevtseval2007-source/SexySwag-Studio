@@ -1,6 +1,8 @@
 // src/schemas.ts
 import { z } from 'zod';
 
+// --- Базовые схемы ---
+
 export const SynthParamsSchema = z.object({
   osc: z.enum(['sine', 'square', 'sawtooth', 'triangle']).default('sawtooth'),
   osc2: z.enum(['sine', 'square', 'sawtooth', 'triangle']).default('square'),
@@ -32,20 +34,19 @@ export const AutomationSchema = z.object({
   cutoff: z.array(AutomationPointSchema).optional(),
 }).default({});
 
-// --- Схема эффектов с корректными дефолтами ---
+// --- Схема эффектов ---
+
 export const TrackEffectsSchema = z.object({
   reverb: z.object({
     enabled: z.boolean().default(false),
     mix: z.number().min(0).max(1).default(0.2),
-  }).default({ enabled: false, mix: 0.2 }), // Важно: указываем полный объект
-  
+  }).default({ enabled: false, mix: 0.2 }),
   delay: z.object({
     enabled: z.boolean().default(false),
     mix: z.number().min(0).max(1).default(0.2),
     time: z.number().min(0.01).max(2).default(0.3),
     feedback: z.number().min(0).max(0.95).default(0.3),
   }).default({ enabled: false, mix: 0.2, time: 0.3, feedback: 0.3 }),
-  
   compressor: z.object({
     enabled: z.boolean().default(false),
   }).default({ enabled: false }),
@@ -54,6 +55,8 @@ export const TrackEffectsSchema = z.object({
   delay: { enabled: false, mix: 0.2, time: 0.3, feedback: 0.3 },
   compressor: { enabled: false }
 });
+
+// --- Схемы дорожек (Discriminated Union) ---
 
 const TrackBaseSchema = z.object({
   id: z.string().min(1),
@@ -92,6 +95,8 @@ export const TrackSchema = z.discriminatedUnion('kind', [
   SamplerTrackSchema,
 ]);
 
+// --- Схемы Паттернов и Сцен ---
+
 export const PatternSchema = z.object({
   id: z.string().min(1),
   name: z.string().default('Паттерн'),
@@ -105,6 +110,8 @@ export const SceneSchema = z.object({
   sequence: z.array(z.string()).default([]),
 });
 
+// --- Главная схема проекта ---
+
 export const ProjectSchema = z.object({
   schemaVersion: z.number().int().default(1),
   name: z.string().default('Без названия'),
@@ -115,14 +122,24 @@ export const ProjectSchema = z.object({
   scenes: z.array(SceneSchema).min(1),
   activePatternId: z.string().min(1),
   activeSceneId: z.string().min(1),
+  
+  // НОВОЕ: Хранилище сэмплов внутри JSON.
+  // Ключ — ID сэмпла, значение — Base64-строка.
+  samples: z.record(z.string(), z.string()).default({}), 
 });
+
+// --- Функция для безопасного парсинга с миграциями ---
 
 export function parseProject(raw: unknown): { success: true; data: any } | { success: false; error: string } {
   if (typeof raw !== 'object' || raw === null) {
     return { success: false, error: 'Данные не являются объектом JSON' };
   }
 
-  const result = ProjectSchema.safeParse(raw);
+  let data = raw as any;
+
+  // В будущем здесь будут миграции версий (например, с 1 на 2)
+
+  const result = ProjectSchema.safeParse(data);
   
   if (result.success) {
     return { success: true, data: result.data };

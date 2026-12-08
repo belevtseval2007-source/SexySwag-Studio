@@ -5,6 +5,7 @@ import type { AudioEngine } from '../audio/engine';
 import { DRUM_VOICES, type DrumVoice, type Track, type AutomationParam, makeId } from '../types';
 import { bridge } from '../bridge';
 import { loadSample } from '../audio/sampler';
+import { getProjectAudioContext } from '../audio/engine';
 
 export interface Arranger {
   element: HTMLElement;
@@ -88,15 +89,11 @@ export function createArranger(engine: AudioEngine): Arranger {
     if (res.canceled || !res.data || !res.name) return;
     
     const sampleId = makeId();
-    try {
-      localStorage.setItem(`sexyswag:sample:${sampleId}`, res.data);
-    } catch {
-      alert('Не хватает памяти для сохранения сэмпла');
-      return;
-    }
     
+    // УБРАНО: localStorage.setItem больше не нужен, сэмплы идут в JSON при сохранении
+
     // Декодируем и загружаем в движок
-    const ctx = new AudioContext();
+    const ctx = getProjectAudioContext();
     await loadSample(ctx, sampleId, res.data);
     
     store.addSamplerTrack(res.name, sampleId);

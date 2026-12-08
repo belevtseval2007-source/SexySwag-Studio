@@ -120,7 +120,7 @@ export function makeDrumTrack(name: string, voice: DrumVoice, length: number, co
     solo: false,
     color,
     automation: {},
-    effects: JSON.parse(JSON.stringify(DEFAULT_EFFECTS)), // Глубокая копия
+    effects: JSON.parse(JSON.stringify(DEFAULT_EFFECTS)),
   };
 }
 
@@ -210,7 +210,6 @@ export function demoProject(): Project {
     { step: 8, pitch: 53, length: 8, velocity: 0.5 }, { step: 8, pitch: 60, length: 8, velocity: 0.45 }, { step: 8, pitch: 65, length: 8, velocity: 0.45 },
   ];
 
-  // Включаем реверб для Пэда в демо
   pad.effects.reverb.enabled = true;
   pad.effects.reverb.mix = 0.4;
 
@@ -227,6 +226,7 @@ export function demoProject(): Project {
     scenes: [emptyScene],
     activePatternId: mainPattern.id,
     activeSceneId: emptyScene.id,
+    samples: {}, // <-- ДОБАВЛЕНО
   };
 }
 
@@ -249,5 +249,6 @@ export function emptyProject(): Project {
     scenes: [emptyScene],
     activePatternId: mainPattern.id,
     activeSceneId: emptyScene.id,
+    samples: {}, // <-- ДОБАВЛЕНО
   };
 }

@@ -14,6 +14,15 @@ import { history } from './history';
 import { exportProjectToMidi, importMidiToProject } from './audio/midi';
 import Split from 'split.js';
 
+// Удаляем старые ключи сэмплов из localStorage (теперь они в JSON)
+for (let i = 0; i < localStorage.length; i++) {
+  const key = localStorage.key(i);
+  if (key?.startsWith('sexyswag:sample:')) {
+    localStorage.removeItem(key);
+    i--; 
+  }
+}
+
 const engine = new AudioEngine(() => store.project);
 
 const toast = document.createElement('div');

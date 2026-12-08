@@ -2,6 +2,8 @@
 
 // В оперативной памяти храним декодированные AudioBuffer
 const bufferCache = new Map<string, AudioBuffer>();
+// Кэш исходных Base64-строк (нужен для сохранения в проект)
+const base64Cache = new Map<string, string>();
 
 /**
  * Загружает base64 в AudioBuffer и кеширует его.
@@ -11,6 +13,9 @@ export async function loadSample(ctx: BaseAudioContext, sampleId: string, base64
   if (bufferCache.has(sampleId)) return bufferCache.get(sampleId)!;
   
   try {
+    // Сохраняем исходную строку для будущего сохранения проекта
+    base64Cache.set(sampleId, base64);
+
     // Декодируем base64 в ArrayBuffer
     const binary = atob(base64);
     const len = binary.length;
@@ -34,14 +39,23 @@ export function getBuffer(sampleId: string): AudioBuffer | null {
   return bufferCache.get(sampleId) || null;
 }
 
-/** Проигрывает сэмпл. */
+/** Возвращает исходную Base64-строку сэмпла (для сохранения в JSON). */
+export function getSampleBase64(sampleId: string): string | null {
+  return base64Cache.get(sampleId) || null;
+}
+
+/** Проверяет, загружен ли сэмпл в память. */
+export function hasSample(sampleId: string): boolean {
+  return bufferCache.has(sampleId);
+}
+
 /** Проигрывает сэмпл с учётом питча (midi-ноты). */
 export function playSample(
   ctx: BaseAudioContext,
   dest: AudioNode,
   buffer: AudioBuffer,
   time: number,
-  pitch: number, // <-- ДОБАВЛЕНО: высота ноты (MIDI)
+  pitch: number,
   velocity: number,
   onDone: () => void,
 ): void {

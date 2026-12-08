@@ -20,10 +20,12 @@ import {
   type Project,
   type SynthParams,
   type Track,
-  type TrackEffects, // <-- ДОБАВЛЕНО
+  type TrackEffects,
 } from './types';
 import { parseProject } from './schemas';
 import { history } from './history';
+import { getSampleBase64, loadSample } from './audio/sampler';
+import { getProjectAudioContext } from './audio/engine'; // Хелпер для доступа к AudioContext
 
 const STORAGE_KEY = 'sexyswag:autosave';
 
@@ -51,6 +53,8 @@ export class Store {
     this.selectedTrackId = this.activePattern.tracks[0]?.id ?? '';
   }
 
+  // --- Геттеры ---
+
   get activePattern(): Pattern {
     return this.project.patterns.find((p) => p.id === this.project.activePatternId) || this.project.patterns[0]!;
   }
@@ -73,8 +77,13 @@ export class Store {
     if (this.saveTimer) clearTimeout(this.saveTimer);
     this.saveTimer = setTimeout(() => {
       try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(this.project));
-      } catch {}
+        // При автосохранении в localStorage мы не пакуем сэмплы (чтобы не переполнить квоту)
+        // Сэмплы сохраняются только при экспорте в файл (toJSON).
+        const projectCopy = { ...this.project, samples: {} }; 
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(projectCopy));
+      } catch {
+        // Переполнение хранилища не должно ломать работу.
+      }
     }, 600);
   }
 
@@ -83,6 +92,8 @@ export class Store {
       history.push(this.project);
     }
   }
+
+  // --- Undo / Redo ---
 
   undo(): void {
     this.isApplyingHistory = true;
@@ -110,6 +121,8 @@ export class Store {
     this.isApplyingHistory = false;
   }
 
+  // --- Базовые операции ---
+
   trackById(id: string): Track | undefined {
     return this.tracks.find((track) => track.id === id);
   }
@@ -127,6 +140,15 @@ export class Store {
     this.project = project;
     this.selectedTrackId = this.activePattern.tracks[0]?.id ?? '';
     history.clear();
+
+    // Восстанавливаем сэмплы в памяти
+    if (project.samples) {
+      const ctx = getProjectAudioContext();
+      for (const [id, b64] of Object.entries(project.samples)) {
+        void loadSample(ctx, id, b64);
+      }
+    }
+
     this.changed();
   }
 
@@ -289,7 +311,6 @@ export class Store {
     this.changed();
   }
 
-  // === НОВЫЙ МЕТОД ДЛЯ ЭФФЕКТОВ ===
   updateTrackEffects(id: string, patch: Partial<TrackEffects>): void {
     const track = this.trackById(id);
     if (!track) return;
@@ -336,9 +357,35 @@ export class Store {
     this.changed();
   }
 
+  /**
+   * Сериализация для сохранения в файл.
+   * Собирает Base64 всех используемых сэмплов и пакует их в project.samples.
+   */
   toJSON(): string {
-    return JSON.stringify(this.project, null, 2);
+    const samplesData: Record<string, string> = {};
+    
+    // Проходим по всем паттернам и ищем сэмплерные дорожки
+    for (const pattern of this.project.patterns) {
+      for (const track of pattern.tracks) {
+        if (track.kind === 'sampler' && track.sampleId) {
+          const b64 = getSampleBase64(track.sampleId);
+          if (b64) {
+            samplesData[track.sampleId] = b64;
+          }
+        }
+      }
+    }
+
+    // Создаём копию проекта с сэмплами для сохранения
+    const projectToSave = {
+      ...this.project,
+      samples: samplesData
+    };
+
+    return JSON.stringify(projectToSave, null, 2);
   }
+
+  // --- Паттерны ---
 
   switchPattern(patternId: string): void {
     if (this.project.patterns.some((p) => p.id === patternId)) {
@@ -376,6 +423,8 @@ export class Store {
     this.changed();
   }
 
+  // --- Сцены ---
+
   switchScene(sceneId: string): void {
     if (this.project.scenes.some((s) => s.id === sceneId)) {
       this.project.activeSceneId = sceneId;
@@ -393,6 +442,8 @@ export class Store {
     });
     this.switchScene(newId);
   }
+
+  // --- Автоматизация ---
 
   addAutomationPoint(trackId: string, param: AutomationParam, step: number, value: number): void {
     const track = this.trackById(trackId);

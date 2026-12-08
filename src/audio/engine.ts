@@ -11,6 +11,16 @@ const LOOKAHEAD_MS = 25;
 /** На сколько секунд вперёд планировать события. */
 const SCHEDULE_AHEAD = 0.12;
 
+// Глобальный контекст, чтобы state.ts мог восстанавливать сэмплы
+let globalCtx: AudioContext | null = null;
+
+export function getProjectAudioContext(): AudioContext {
+  if (!globalCtx) {
+    globalCtx = new AudioContext();
+  }
+  return globalCtx;
+}
+
 export class AudioEngine {
   playing = false;
   metronome = false;
@@ -42,6 +52,7 @@ export class AudioEngine {
   private ensure(): { ctx: AudioContext; master: GainNode; reverbBus: GainNode; delayBus: GainNode } {
     if (!this.ctx || !this.master || !this.reverbBus || !this.delayBus) {
       const ctx = new AudioContext({ latencyHint: 'interactive' });
+      globalCtx = ctx; // Сохраняем для state.ts
       
       // 1. Лимитер и Мастер
       const limiter = ctx.createDynamicsCompressor();
@@ -61,7 +72,6 @@ export class AudioEngine {
       const reverbEffect = new ReverbEffect(ctx);
       reverbBus.connect(reverbEffect.input);
       reverbEffect.output.connect(master);
-      // Дефолтный микс для шины (но фактически регулируется на дорожках)
       reverbEffect.setMix(1.0); 
 
       // 3. Шина Дилея
@@ -96,7 +106,6 @@ export class AudioEngine {
     if (this.master) this.master.gain.value = value;
   }
 
-  // Методы для управления глобальными эффектами (если понадобятся)
   setReverbDecay(duration: number, decay: number): void {
     if (this.reverbEffect && this.ctx) {
       this.reverbEffect.setDecay(this.ctx, duration, decay);
@@ -153,7 +162,6 @@ export class AudioEngine {
   private tick(): void {
     if (!this.ctx || !this.master || !this.playing) return;
     
-    // Убеждаемся, что шины созданы
     const buses = this.ensure();
     const project = this.getProject();
     
@@ -161,10 +169,6 @@ export class AudioEngine {
     const sequence = scene && scene.sequence.length > 0 ? scene.sequence : [project.activePatternId];
     
     const firstPatternLength = project.patterns.find(p => p.id === sequence[0])?.length || 16;
-    const sequenceIndex = Math.floor(this.step / firstPatternLength) % sequence.length;
-    const patternId = sequence[sequenceIndex];
-    
-    const pattern = project.patterns.find((p) => p.id === patternId) || project.patterns[0]!;
     
     const sd = stepDuration(project.bpm);
     const horizon = this.ctx.currentTime + SCHEDULE_AHEAD;
@@ -176,7 +180,6 @@ export class AudioEngine {
       
       const scheduledStep = this.step % currentPattern.length;
       
-      // Передаём шины в scheduleStep
       const swing = scheduleStep(
         this.ctx, 
         this.master, 
