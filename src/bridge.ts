@@ -8,7 +8,8 @@ export interface SaveResult {
 export interface OpenResult {
   canceled: boolean;
   filePath?: string;
-  data?: string;
+  /** Теперь возвращается ArrayBuffer (ZIP-архив), а не строка JSON. */
+  data?: ArrayBuffer;
   error?: string;
 }
 
@@ -28,7 +29,9 @@ export interface MidiImportResult {
 export type MenuCommand = 'new' | 'open' | 'save' | 'saveAs' | 'export' | 'togglePlay' | 'exportMidi' | 'importMidi';
 
 export interface StudioBridge {
-  saveProject(json: string, suggestedName?: string): Promise<SaveResult>;
+  /** Сохранить проект (принимает Uint8Array ZIP-архива). */
+  saveProject(bytes: Uint8Array, suggestedName?: string): Promise<SaveResult>;
+  /** Открыть проект через системный диалог (возвращает ArrayBuffer ZIP-архива). */
   openProject(): Promise<OpenResult>;
   exportWav(bytes: Uint8Array, suggestedName?: string): Promise<SaveResult>;
   openSample(): Promise<SampleResult>;

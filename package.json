@@ -1,29 +1,27 @@
 {
   "name": "sexyswag-studio",
-  "version": "0.1.0",
-  "private": true,
-  "description": "Sexyswag Studio — десктопный секвенсор для написания музыки (Electron + Web Audio API)",
-  "license": "MIT",
-  "type": "module",
+  "version": "0.4.0",
+  "description": "Десктопный секвенсор для написания музыки на Electron и Web Audio API",
   "main": "electron/main.cjs",
+  "author": "Sexyswag",
+  "license": "MIT",
+  "private": true,
   "scripts": {
-    "dev": "concurrently -k -s first \"vite\" \"npm:dev:electron\"",
-    "dev:electron": "wait-on tcp:127.0.0.1:5173 && node scripts/run-electron.mjs --renderer-url=http://127.0.0.1:5173",
-    "build": "tsc --noEmit && vite build",
-    "start": "npm run build && node scripts/run-electron.mjs",
-    "smoke": "npm run build && node scripts/run-electron.mjs --smoke-test",
-    "typecheck": "tsc --noEmit"
-  },
-  "devDependencies": {
-    "concurrently": "^9.1.2",
-    "electron": "^33.3.1",
-    "typescript": "^5.7.3",
-    "vite": "^6.0.11",
-    "wait-on": "^8.0.2"
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "start": "npm run build && electron .",
+    "typecheck": "tsc --noEmit",
+    "smoke": "npm run build && electron . --smoke-test --no-sandbox"
   },
   "dependencies": {
     "@tonejs/midi": "^2.0.28",
+    "fflate": "^0.8.2",
     "split.js": "^1.6.5",
-    "zod": "^4.6.7"
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "electron": "^30.0.0",
+    "typescript": "^5.4.5",
+    "vite": "^5.2.0"
   }
 }

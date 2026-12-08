@@ -1,10 +1,12 @@
 // Точка входа renderer-процесса: собирает интерфейс, вешает горячие клавиши и файловые операции.
 import './styles.css';
-import { AudioEngine } from './audio/engine';
+import { AudioEngine, getProjectAudioContext } from './audio/engine';
 import { renderProjectToWav } from './audio/wav';
 import { bridge, type MenuCommand } from './bridge';
 import { emptyProject, store } from './state';
 import { parseProject } from './schemas';
+import { unpackProjectFromZip } from './zip';
+import { loadSample } from './audio/sampler';
 import { createArranger } from './ui/arranger';
 import { createInspector } from './ui/inspector';
 import { createMixer } from './ui/mixer';
@@ -14,12 +16,12 @@ import { history } from './history';
 import { exportProjectToMidi, importMidiToProject } from './audio/midi';
 import Split from 'split.js';
 
-// Удаляем старые ключи сэмплов из localStorage (теперь они в JSON)
+// Очистка старых сэмплов из localStorage (теперь они в ZIP)
 for (let i = 0; i < localStorage.length; i++) {
   const key = localStorage.key(i);
   if (key?.startsWith('sexyswag:sample:')) {
     localStorage.removeItem(key);
-    i--; 
+    i--;
   }
 }
 
@@ -216,7 +218,7 @@ function newProject(): void {
 async function openProject(): Promise<void> {
   const api = bridge();
   if (!api) {
-    pickFile((text) => applyProjectJson(text, ''));
+    notify('Открытие проектов доступно только в Electron');
     return;
   }
   const result = await api.openProject();
@@ -225,42 +227,65 @@ async function openProject(): Promise<void> {
     notify(`Не удалось открыть файл: ${result.error}`);
     return;
   }
-  applyProjectJson(result.data ?? '', result.filePath ?? '');
+  if (!result.data) {
+    notify('Файл пуст или повреждён');
+    return;
+  }
+  applyProjectArchive(result.data, result.filePath ?? '');
 }
 
-function applyProjectJson(raw: string, source: string): void {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch (error) {
-    notify(`Файл повреждён (невалидный JSON): ${String(error)}`);
+function applyProjectArchive(buffer: ArrayBuffer, source: string): void {
+  // 1. Распаковываем ZIP в JSON
+  const rawJson = unpackProjectFromZip(buffer);
+  if (!rawJson) {
+    notify('Файл повреждён или не является ZIP-архивом');
     return;
   }
 
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawJson);
+  } catch (error) {
+    notify(`Ошибка чтения JSON: ${String(error)}`);
+    return;
+  }
+
+  // 2. Миграция и валидация (Zod)
   const result = parseProject(parsed);
   if (!result.success) {
     notify(`Ошибка формата проекта: ${result.error}`);
     return;
   }
 
+  const project = result.data;
   engine.stop();
-  store.replaceProject(result.data);
-  engine.setMasterVolume(result.data.master);
+  store.replaceProject(project);
+  engine.setMasterVolume(project.master);
+
+  // 3. Загрузка сэмплов из Base64
+  if (project.samples) {
+    const ctx = getProjectAudioContext();
+    for (const [id, b64] of Object.entries(project.samples)) {
+      void loadSample(ctx, id, b64 as string);
+    }
+  }
+
   history.clear();
   notify(source ? `Загружен проект из ${source}` : 'Проект загружен');
 }
 
 async function saveProject(forceDialog: boolean): Promise<void> {
-  const json = store.toJSON();
-  const fileName = `${slug(store.project.name)}.swagjson`;
+  const bytes = store.toArchive(); // Возвращает Uint8Array (ZIP)
+  const fileName = `${slug(store.project.name)}.swagzip`;
   const api = bridge();
 
   if (!api) {
-    downloadBlob(new Blob([json], { type: 'application/json' }), fileName);
+    downloadBlob(new Blob([new Uint8Array(bytes)], { type: 'application/zip' }), fileName);
     notify('Файл сохранён через загрузку браузера');
     return;
   }
-  const result = await api.saveProject(json, forceDialog ? `${slug(store.project.name)}-copy.swagjson` : fileName);
+
+  const result = await api.saveProject(bytes, forceDialog ? `${slug(store.project.name)}-copy.swagzip` : fileName);
   if (result.saved) notify(`Сохранено: ${result.filePath ?? fileName}`);
 }
 
@@ -272,7 +297,7 @@ async function exportWav(): Promise<void> {
     const fileName = `${slug(store.project.name)}.wav`;
     const api = bridge();
     if (!api) {
-      downloadBlob(new Blob([bytes], { type: 'audio/wav' }), fileName);
+      downloadBlob(new Blob([new Uint8Array(bytes)], { type: 'audio/wav' }), fileName);
       notify('WAV сохранён через загрузку браузера');
       return;
     }
@@ -285,18 +310,15 @@ async function exportWav(): Promise<void> {
   }
 }
 
-// --- MIDI ---
-
 async function exportMidi(): Promise<void> {
   const bytes = exportProjectToMidi(store.project);
   const fileName = `${slug(store.project.name)}.mid`;
   const api = bridge();
   if (!api) {
-  const blob = new Blob([new Uint8Array(bytes)], { type: 'audio/midi' });
-  downloadBlob(blob, fileName);
-  notify('MIDI сохранён через загрузку браузера');
-  return;
-}
+    downloadBlob(new Blob([new Uint8Array(bytes)], { type: 'audio/midi' }), fileName);
+    notify('MIDI сохранён через загрузку браузера');
+    return;
+  }
   const result = await api.exportMidi(bytes, fileName);
   if (result.saved) notify(`MIDI экспортирован: ${result.filePath ?? fileName}`);
 }
@@ -325,25 +347,6 @@ async function importMidi(): Promise<void> {
   notify(`Импортировано дорожек: ${result.tracks.length}`);
 }
 
-// --- Утилиты ---
-
-function pickFile(onText: (text: string) => void): void {
-  const input = document.createElement('input');
-  input.type = 'file';
-  input.accept = '.swagjson,.json,application/json';
-  input.addEventListener('change', () => {
-    const file = input.files?.[0];
-    if (file) readTextFile(file, onText);
-  });
-  input.click();
-}
-
-function readTextFile(file: File, onText: (text: string) => void): void {
-  const reader = new FileReader();
-  reader.onload = () => onText(String(reader.result ?? ''));
-  reader.onerror = () => notify('Не удалось прочитать файл');
-  reader.readAsText(file);
-}
 
 function downloadBlob(blob: Blob, fileName: string): void {
   const url = URL.createObjectURL(blob);
@@ -389,7 +392,6 @@ document.addEventListener('keydown', (event) => {
   
   if (!meta) return;
 
-  // Undo / Redo
   if (event.code === 'KeyZ') {
     event.preventDefault();
     if (event.shiftKey) store.redo();
@@ -419,7 +421,7 @@ if (new URLSearchParams(window.location.search).has('selftest')) {
   window.__selftest = async () => {
     const bytes = await renderProjectToWav(store.project, 1);
     const view = new DataView(bytes.buffer);
-    const json = store.toJSON();
+    const json = JSON.stringify(store.project);
     
     const parsedResult = parseProject(JSON.parse(json));
     const parsed = parsedResult.success ? parsedResult.data : null;

@@ -24,8 +24,8 @@ import {
 } from './types';
 import { parseProject } from './schemas';
 import { history } from './history';
-import { getSampleBase64, loadSample } from './audio/sampler';
-import { getProjectAudioContext } from './audio/engine'; // Хелпер для доступа к AudioContext
+import { packProjectToZip } from './zip';
+import { getSampleBase64} from './audio/sampler';
 
 const STORAGE_KEY = 'sexyswag:autosave';
 
@@ -53,8 +53,6 @@ export class Store {
     this.selectedTrackId = this.activePattern.tracks[0]?.id ?? '';
   }
 
-  // --- Геттеры ---
-
   get activePattern(): Pattern {
     return this.project.patterns.find((p) => p.id === this.project.activePatternId) || this.project.patterns[0]!;
   }
@@ -77,13 +75,9 @@ export class Store {
     if (this.saveTimer) clearTimeout(this.saveTimer);
     this.saveTimer = setTimeout(() => {
       try {
-        // При автосохранении в localStorage мы не пакуем сэмплы (чтобы не переполнить квоту)
-        // Сэмплы сохраняются только при экспорте в файл (toJSON).
         const projectCopy = { ...this.project, samples: {} }; 
         localStorage.setItem(STORAGE_KEY, JSON.stringify(projectCopy));
-      } catch {
-        // Переполнение хранилища не должно ломать работу.
-      }
+      } catch {}
     }, 600);
   }
 
@@ -92,8 +86,6 @@ export class Store {
       history.push(this.project);
     }
   }
-
-  // --- Undo / Redo ---
 
   undo(): void {
     this.isApplyingHistory = true;
@@ -121,8 +113,6 @@ export class Store {
     this.isApplyingHistory = false;
   }
 
-  // --- Базовые операции ---
-
   trackById(id: string): Track | undefined {
     return this.tracks.find((track) => track.id === id);
   }
@@ -140,15 +130,6 @@ export class Store {
     this.project = project;
     this.selectedTrackId = this.activePattern.tracks[0]?.id ?? '';
     history.clear();
-
-    // Восстанавливаем сэмплы в памяти
-    if (project.samples) {
-      const ctx = getProjectAudioContext();
-      for (const [id, b64] of Object.entries(project.samples)) {
-        void loadSample(ctx, id, b64);
-      }
-    }
-
     this.changed();
   }
 
@@ -359,30 +340,27 @@ export class Store {
 
   /**
    * Сериализация для сохранения в файл.
-   * Собирает Base64 всех используемых сэмплов и пакует их в project.samples.
+   * Собирает Base64 всех используемых сэмплов, пакует их в project.samples
+   * и сжимает результат в ZIP-архив.
    */
-  toJSON(): string {
+  toArchive(): Uint8Array {
     const samplesData: Record<string, string> = {};
-    
-    // Проходим по всем паттернам и ищем сэмплерные дорожки
     for (const pattern of this.project.patterns) {
       for (const track of pattern.tracks) {
         if (track.kind === 'sampler' && track.sampleId) {
           const b64 = getSampleBase64(track.sampleId);
-          if (b64) {
-            samplesData[track.sampleId] = b64;
-          }
+          if (b64) samplesData[track.sampleId] = b64;
         }
       }
     }
 
-    // Создаём копию проекта с сэмплами для сохранения
     const projectToSave = {
       ...this.project,
       samples: samplesData
     };
 
-    return JSON.stringify(projectToSave, null, 2);
+    const json = JSON.stringify(projectToSave);
+    return packProjectToZip(json);
   }
 
   // --- Паттерны ---
@@ -502,4 +480,4 @@ function loadSaved(): Project | null {
 }
 
 export const store = new Store();
-export { emptyProject };
+export { emptyProject }; 

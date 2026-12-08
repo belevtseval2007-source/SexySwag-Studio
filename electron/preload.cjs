@@ -3,10 +3,10 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('studio', {
-  /** Сохранить проект. Возвращает { saved, filePath }. */
-  saveProject: (json, suggestedName) => ipcRenderer.invoke('project:save', json, suggestedName),
+  /** Сохранить проект (принимает Uint8Array ZIP-архива). */
+  saveProject: (bytes, suggestedName) => ipcRenderer.invoke('project:save', bytes, suggestedName),
   
-  /** Открыть проект через системный диалог. */
+  /** Открыть проект через системный диалог (возвращает ArrayBuffer ZIP-архива). */
   openProject: () => ipcRenderer.invoke('project:open'),
   
   /** Сохранить отрендеренный WAV (Uint8Array). */

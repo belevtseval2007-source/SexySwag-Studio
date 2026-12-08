@@ -1,5 +1,6 @@
 // src/schemas.ts
 import { z } from 'zod';
+import { migrateProject, CURRENT_SCHEMA_VERSION } from './migrations';
 
 // --- Базовые схемы ---
 
@@ -113,7 +114,7 @@ export const SceneSchema = z.object({
 // --- Главная схема проекта ---
 
 export const ProjectSchema = z.object({
-  schemaVersion: z.number().int().default(1),
+  schemaVersion: z.number().int().default(CURRENT_SCHEMA_VERSION),
   name: z.string().default('Без названия'),
   bpm: z.number().min(40).max(240).default(120),
   swing: z.number().min(0).max(0.5).default(0),
@@ -123,8 +124,7 @@ export const ProjectSchema = z.object({
   activePatternId: z.string().min(1),
   activeSceneId: z.string().min(1),
   
-  // НОВОЕ: Хранилище сэмплов внутри JSON.
-  // Ключ — ID сэмпла, значение — Base64-строка.
+  // Хранилище сэмплов внутри JSON (Base64)
   samples: z.record(z.string(), z.string()).default({}), 
 });
 
@@ -135,11 +135,11 @@ export function parseProject(raw: unknown): { success: true; data: any } | { suc
     return { success: false, error: 'Данные не являются объектом JSON' };
   }
 
-  let data = raw as any;
+  // 1. Применяем миграции (приводим старый формат к новому)
+  const migrated = migrateProject(raw);
 
-  // В будущем здесь будут миграции версий (например, с 1 на 2)
-
-  const result = ProjectSchema.safeParse(data);
+  // 2. Валидируем через Zod
+  const result = ProjectSchema.safeParse(migrated);
   
   if (result.success) {
     return { success: true, data: result.data };

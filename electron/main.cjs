@@ -10,7 +10,7 @@ const DEV_URL = devFlag ? devFlag.split('=').slice(1).join('=') : null;
 // --smoke-test: проверить, что интерфейс собрался, напечатать отчёт и закрыться.
 const SMOKE_TEST = process.argv.includes('--smoke-test');
 
-const PROJECT_FILTER = { name: 'Проект Sexyswag Studio (*.swagjson)', extensions: ['swagjson', 'json'] };
+const PROJECT_FILTER = { name: 'Проект Sexyswag Studio (*.swagzip)', extensions: ['swagzip'] };
 const WAV_FILTER = { name: 'Аудио WAV (*.wav)', extensions: ['wav'] };
 const AUDIO_FILTER = { name: 'Аудио файлы (*.wav, *.mp3, *.ogg)', extensions: ['wav', 'mp3', 'ogg'] };
 const MIDI_FILTER = { name: 'MIDI (*.mid, *.midi)', extensions: ['mid', 'midi'] };
@@ -43,7 +43,6 @@ function createWindow() {
     mainWindow = null;
   });
 
-  // Ошибки страницы пишутся в терминал: иначе при запуске из file:// их негде увидеть.
   const logs = mainWindow.webContents;
   logs.on('console-message', (_event, level, message, line, sourceId) => {
     if (level >= 2) console.error(`[renderer] ${message} (${sourceId}:${line})`);
@@ -74,7 +73,6 @@ function createWindow() {
             audioState: audio,
           };
 
-          // Переключаемся на синт-дорожку: до этого в piano roll показана подсказка.
           const synthRow = [...document.querySelectorAll('.row')].find((row) => row.textContent.includes('синт'));
           synthRow && synthRow.querySelector('.rowhead').click();
           await raf();
@@ -143,15 +141,17 @@ function buildMenu() {
 
 // --- IPC: сохранение и загрузка проекта ---
 
-ipcMain.handle('project:save', async (_event, json, suggestedName) => {
+ipcMain.handle('project:save', async (_event, bytes, suggestedName) => {
   const options = {
     title: 'Сохранить проект',
-    defaultPath: path.join(app.getPath('documents'), suggestedName || 'untitled.swagjson'),
+    defaultPath: path.join(app.getPath('documents'), suggestedName || 'untitled.swagzip'),
     filters: [PROJECT_FILTER],
   };
   const { canceled, filePath } = await dialog.showSaveDialog(options);
   if (canceled || !filePath) return { saved: false };
-  fs.writeFileSync(filePath, json, 'utf8');
+  
+  // bytes приходит как Uint8Array из renderer-процесса
+  fs.writeFileSync(filePath, Buffer.from(bytes));
   return { saved: true, filePath };
 });
 
@@ -162,14 +162,18 @@ ipcMain.handle('project:open', async () => {
     properties: ['openFile'],
   });
   if (canceled || filePaths.length === 0) return { canceled: true };
+  
   try {
-    return { canceled: false, filePath: filePaths[0], data: fs.readFileSync(filePaths[0], 'utf8') };
+    const buffer = fs.readFileSync(filePaths[0]);
+    // Возвращаем как ArrayBuffer, чтобы renderer мог распаковать ZIP
+    const arrayBuffer = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
+    return { canceled: false, filePath: filePaths[0], data: arrayBuffer };
   } catch (error) {
     return { canceled: false, error: String(error) };
   }
 });
 
-// Экспорт готового аудио: renderer присылает PCM как Uint8Array.
+// Экспорт готового аудио
 ipcMain.handle('audio:exportWav', async (_event, bytes, suggestedName) => {
   const options = {
     title: 'Экспорт в WAV',
@@ -203,8 +207,7 @@ ipcMain.handle('sample:open', async () => {
   }
 });
 
-// === НОВОЕ: Экспорт и Импорт MIDI ===
-
+// Экспорт и Импорт MIDI
 ipcMain.handle('midi:export', async (_event, bytes, suggestedName) => {
   const { canceled, filePath } = await dialog.showSaveDialog({
     title: 'Экспорт в MIDI',
@@ -227,7 +230,6 @@ ipcMain.handle('midi:import', async () => {
   
   try {
     const data = fs.readFileSync(filePaths[0]);
-    // Возвращаем как ArrayBuffer, чтобы renderer мог его распарсить
     const arrayBuffer = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength);
     return { canceled: false, data: arrayBuffer };
   } catch (error) {
