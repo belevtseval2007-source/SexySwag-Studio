@@ -7,11 +7,11 @@
   "license": "MIT",
   "private": true,
   "scripts": {
-    "dev": "vite",
-    "build": "tsc && vite build",
-    "start": "npm run build && electron .",
+    "dev": "node scripts/dev.mjs",
+    "build": "tsc --noEmit && vite build",
+    "start": "npm run build && node scripts/run-electron.mjs",
     "typecheck": "tsc --noEmit",
-    "smoke": "npm run build && electron . --smoke-test --no-sandbox"
+    "smoke": "npm run build && node scripts/run-electron.mjs --smoke-test --no-sandbox"
   },
   "dependencies": {
     "@tonejs/midi": "^2.0.28",

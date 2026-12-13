@@ -1,5 +1,5 @@
 // Инспектор: параметры звука выбранной дорожки.
-import { store, isInstrument } from '../state';
+import { store } from '../state';
 import type { AudioEngine } from '../audio/engine';
 import { OSC_TYPES, type OscType, type SynthParams, type TrackEffects } from '../types';
 

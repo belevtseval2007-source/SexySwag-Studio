@@ -1,6 +1,7 @@
 // Офлайн-рендер проекта в WAV: тот же планировщик, но вместо реального устройства — OfflineAudioContext.
 import type { Project } from '../types';
 import { scheduleStep, stepDuration } from './schedule';
+import { ReverbEffect, DelayEffect } from './effects';
 
 /**
  * Рендерит проект целиком (несколько повторов подряд) в 16-битный WAV.
@@ -28,11 +29,24 @@ export async function renderProjectToWav(project: Project, loops = 4): Promise<U
   master.connect(limiter);
   limiter.connect(ctx.destination);
 
+  // Шины эффектов: без них реверб и дилей попадали в живой звук, но не в файл.
+  const reverbBus = ctx.createGain();
+  const reverbEffect = new ReverbEffect(ctx);
+  reverbBus.connect(reverbEffect.input);
+  reverbEffect.output.connect(master);
+  reverbEffect.setMix(1);
+
+  const delayBus = ctx.createGain();
+  const delayEffect = new DelayEffect(ctx);
+  delayBus.connect(delayEffect.input);
+  delayEffect.output.connect(master);
+  delayEffect.setMix(1);
+
   for (let loop = 0; loop < loops; loop++) {
     for (let step = 0; step < pattern.length; step++) {
       const time = 0.05 + (loop * pattern.length + step) * sd;
       // Передаём pattern в scheduleStep
-      scheduleStep(ctx, master, project, pattern, step, time, false);
+      scheduleStep(ctx, master, project, pattern, step, time, false, reverbBus, delayBus);
     }
   }
 
@@ -68,16 +82,17 @@ export function encodeWav(buffer: AudioBuffer): Uint8Array<ArrayBuffer> {
   writeText(36, 'data');
   view.setUint32(40, dataSize, true);
 
-  const left = buffer.getChannelData(0);
-  const right = channels > 1 ? buffer.getChannelData(1) : left;
+  // Каналы кодируются подряд: сначала все сэмплы L, затем (для стерео) R.
+  // Раньше цикл всегда писал пару сэмплов, и на моно-буфере выходил за границы DataView.
+  const channelData: Float32Array[] = [];
+  for (let ch = 0; ch < channels; ch++) channelData.push(buffer.getChannelData(ch));
 
   let offset = 44;
   for (let i = 0; i < frames; i++) {
-    const sampleL = clampSample(left[i] ?? 0);
-    const sampleR = clampSample(right[i] ?? 0);
-    view.setInt16(offset, sampleL, true);
-    view.setInt16(offset + 2, sampleR, true);
-    offset += 4;
+    for (let ch = 0; ch < channels; ch++) {
+      view.setInt16(offset, clampSample((channelData[ch] as Float32Array)[i] ?? 0), true);
+      offset += bytesPerSample;
+    }
   }
 
   return out;
