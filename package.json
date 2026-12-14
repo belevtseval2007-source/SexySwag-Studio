@@ -1,6 +1,6 @@
 {
   "name": "sexyswag-studio",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Десктопный секвенсор для написания музыки на Electron и Web Audio API",
   "main": "electron/main.cjs",
   "author": "Sexyswag",
@@ -16,6 +16,7 @@
   "dependencies": {
     "@tonejs/midi": "^2.0.28",
     "fflate": "^0.8.2",
+    "nvst3-host": "^0.3.1",
     "split.js": "^1.6.5",
     "zod": "^3.23.8"
   },

@@ -4,6 +4,7 @@ import {
   SynthParamsSchema,
   NoteSchema,
   AutomationPointSchema,
+  VstSlotSchema,
   DrumTrackSchema,
   InstrumentTrackSchema,
   SamplerTrackSchema,
@@ -12,12 +13,14 @@ import {
   SceneSchema,
   ProjectSchema,
 } from './schemas';
+import { CURRENT_SCHEMA_VERSION } from './migrations';
 
 // --- Экспорт типов, выведенных из схем Zod ---
 
 export type SynthParams = z.infer<typeof SynthParamsSchema>;
 export type Note = z.infer<typeof NoteSchema>;
 export type AutomationPoint = z.infer<typeof AutomationPointSchema>;
+export type VstSlot = z.infer<typeof VstSlotSchema>;
 
 export type DrumTrack = z.infer<typeof DrumTrackSchema>;
 export type InstrumentTrack = z.infer<typeof InstrumentTrackSchema>;
@@ -38,6 +41,32 @@ export interface TrackEffects {
   reverb: { enabled: boolean; mix: number };
   delay: { enabled: boolean; mix: number; time: number; feedback: number };
   compressor: { enabled: boolean };
+}
+
+/** Метаданные плагина, которые возвращает скан VST3. */
+export interface VstPluginInfo {
+  path: string;
+  name: string;
+  vendor: string;
+  version: string;
+  category: string;
+  subCategories: string;
+  classId: string;
+}
+
+export interface VstParameterInfo {
+  id: number;
+  title: string;
+  shortTitle: string;
+  units: string;
+  stepCount: number;
+  value: number;
+  displayValue: string;
+}
+
+export interface VstScanError {
+  path?: string;
+  message: string;
 }
 
 export const DEFAULT_EFFECTS: TrackEffects = {
@@ -121,6 +150,7 @@ export function makeDrumTrack(name: string, voice: DrumVoice, length: number, co
     color,
     automation: {},
     effects: JSON.parse(JSON.stringify(DEFAULT_EFFECTS)),
+    vst: null,
   };
 }
 
@@ -137,6 +167,7 @@ export function makeInstrumentTrack(name: string, color: string, params?: Partia
     color,
     automation: {},
     effects: JSON.parse(JSON.stringify(DEFAULT_EFFECTS)),
+    vst: null,
     params: { ...defaultSynth(), ...params },
   };
 }
@@ -156,6 +187,7 @@ export function makeSamplerTrack(name: string, color: string, sampleId: string, 
     color,
     automation: {},
     effects: JSON.parse(JSON.stringify(DEFAULT_EFFECTS)),
+    vst: null,
   };
 }
 
@@ -217,7 +249,7 @@ export function demoProject(): Project {
   const emptyScene = createScene('Сцена 1', [mainPattern.id]);
 
   return {
-    schemaVersion: 1,
+    schemaVersion: CURRENT_SCHEMA_VERSION,
     name: 'Демо',
     bpm: 128,
     swing: 0.08,
@@ -240,7 +272,7 @@ export function emptyProject(): Project {
   const emptyScene = createScene('Сцена 1', [mainPattern.id]);
 
   return {
-    schemaVersion: 1,
+    schemaVersion: CURRENT_SCHEMA_VERSION,
     name: 'Без названия',
     bpm: 120,
     swing: 0,

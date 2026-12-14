@@ -1,22 +1,61 @@
-// Офлайн-рендер проекта в WAV: тот же планировщик, но вместо реального устройства — OfflineAudioContext.
-import type { Project } from '../types';
-import { scheduleStep, stepDuration } from './schedule';
+// Офлайн-рендер проекта в WAV.
+// Обычный проект рендерится одним OfflineAudioContext. Если на дорожках есть
+// VST3-вставки, дорожки с ними рендерятся отдельными стемами и прогоняются
+// через нативный хост в главном процессе, после чего стемы суммируются.
+import type { Pattern, Project, Track } from '../types';
+import { scheduleStep, stepDuration, isAudible } from './schedule';
 import { ReverbEffect, DelayEffect } from './effects';
+import { processWithVst } from './vst';
+
+const SAMPLE_RATE = 44100;
 
 /**
  * Рендерит проект целиком (несколько повторов подряд) в 16-битный WAV.
  * @param loops сколько раз пройти паттерн — так из одного такта получается аранжировка
  */
 export async function renderProjectToWav(project: Project, loops = 4): Promise<Uint8Array<ArrayBuffer>> {
-  const sampleRate = 44100;
   const pattern = project.patterns.find((p) => p.id === project.activePatternId) || project.patterns[0]!;
-  
+
   const sd = stepDuration(project.bpm);
   const patternSeconds = pattern.length * sd;
-  // Хвост в 2 секунды нужен, чтобы релиз последних нот не обрезался.
+  // Хвост в 2 секунды нужен, чтобы релиз последних нот и эффекты не обрезались.
   const totalSeconds = patternSeconds * loops + 2;
+  const frames = Math.ceil(SAMPLE_RATE * totalSeconds);
+  const audible = pattern.tracks.filter((track) => isAudible(track, pattern.tracks));
+  const vstTracks = audible.filter((track) => track.vst?.enabled);
 
-  const ctx = new OfflineAudioContext(2, Math.ceil(sampleRate * totalSeconds), sampleRate);
+  if (vstTracks.length === 0) {
+    const buffer = await renderDirect(project, pattern, loops, audible, frames);
+    return encodeWav(buffer);
+  }
+
+  const stems: Float32Array[][] = [];
+  const dryTracks = audible.filter((track) => !track.vst?.enabled);
+
+  if (dryTracks.length > 0) {
+    stems.push(await renderTracks(project, pattern, loops, dryTracks, frames));
+  }
+
+  for (const track of vstTracks) {
+    if (!track.vst) continue;
+    const stem = await renderTracks(project, pattern, loops, [track], frames);
+    const processed = await processWithVst(track.vst, stem, SAMPLE_RATE, project.bpm);
+    stems.push(processed.map((channel) => fitChannel(channel, frames)));
+  }
+
+  const mixed = await mixStems(stems, project.master, frames);
+  return encodeWav(mixed);
+}
+
+/** Быстрый путь: весь микс в одном контексте, как в предыдущих версиях. */
+async function renderDirect(
+  project: Project,
+  pattern: Pattern,
+  loops: number,
+  tracks: Track[],
+  frames: number,
+): Promise<AudioBuffer> {
+  const ctx = new OfflineAudioContext(2, frames, SAMPLE_RATE);
 
   const limiter = ctx.createDynamicsCompressor();
   limiter.threshold.value = -8;
@@ -24,12 +63,42 @@ export async function renderProjectToWav(project: Project, loops = 4): Promise<U
   limiter.ratio.value = 6;
   limiter.attack.value = 0.003;
   limiter.release.value = 0.18;
+
   const master = ctx.createGain();
   master.gain.value = project.master;
   master.connect(limiter);
   limiter.connect(ctx.destination);
 
-  // Шины эффектов: без них реверб и дилей попадали в живой звук, но не в файл.
+  const { reverbBus, delayBus } = createEffectBuses(ctx, master);
+  scheduleTracks(ctx, master, project, pattern, loops, tracks, reverbBus, delayBus);
+
+  return ctx.startRendering();
+}
+
+/** Рендерит только выбранные дорожки, без мастер-громкости и лимитера. */
+async function renderTracks(
+  project: Project,
+  pattern: Pattern,
+  loops: number,
+  tracks: Track[],
+  frames: number,
+): Promise<Float32Array[]> {
+  const ctx = new OfflineAudioContext(2, frames, SAMPLE_RATE);
+  const master = ctx.createGain();
+  master.gain.value = 1;
+  master.connect(ctx.destination);
+
+  const { reverbBus, delayBus } = createEffectBuses(ctx, master);
+  scheduleTracks(ctx, master, project, pattern, loops, tracks, reverbBus, delayBus);
+
+  const buffer = await ctx.startRendering();
+  return [
+    new Float32Array(buffer.getChannelData(0)),
+    new Float32Array(buffer.getChannelData(1)),
+  ];
+}
+
+function createEffectBuses(ctx: BaseAudioContext, master: AudioNode): { reverbBus: GainNode; delayBus: GainNode } {
   const reverbBus = ctx.createGain();
   const reverbEffect = new ReverbEffect(ctx);
   reverbBus.connect(reverbEffect.input);
@@ -42,16 +111,65 @@ export async function renderProjectToWav(project: Project, loops = 4): Promise<U
   delayEffect.output.connect(master);
   delayEffect.setMix(1);
 
+  return { reverbBus, delayBus };
+}
+
+function scheduleTracks(
+  ctx: BaseAudioContext,
+  dest: AudioNode,
+  project: Project,
+  pattern: Pattern,
+  loops: number,
+  tracks: Track[],
+  reverbBus: AudioNode,
+  delayBus: AudioNode,
+): void {
+  const sd = stepDuration(project.bpm);
+  const trackPattern: Pattern = { ...pattern, tracks };
+
   for (let loop = 0; loop < loops; loop++) {
     for (let step = 0; step < pattern.length; step++) {
       const time = 0.05 + (loop * pattern.length + step) * sd;
-      // Передаём pattern в scheduleStep
-      scheduleStep(ctx, master, project, pattern, step, time, false, reverbBus, delayBus);
+      scheduleStep(ctx, dest, project, trackPattern, step, time, false, reverbBus, delayBus);
     }
   }
+}
 
-  const buffer = await ctx.startRendering();
-  return encodeWav(buffer);
+/** Суммирует стемы и применяет мастер-громкость и лимитер. */
+async function mixStems(stems: Float32Array[][], masterVolume: number, frames: number): Promise<AudioBuffer> {
+  const ctx = new OfflineAudioContext(2, frames, SAMPLE_RATE);
+
+  const limiter = ctx.createDynamicsCompressor();
+  limiter.threshold.value = -8;
+  limiter.knee.value = 20;
+  limiter.ratio.value = 6;
+  limiter.attack.value = 0.003;
+  limiter.release.value = 0.18;
+
+  const master = ctx.createGain();
+  master.gain.value = masterVolume;
+  master.connect(limiter);
+  limiter.connect(ctx.destination);
+
+  for (const stem of stems) {
+    const buffer = ctx.createBuffer(2, frames, SAMPLE_RATE);
+    buffer.getChannelData(0).set(fitChannel(stem[0] ?? new Float32Array(frames), frames));
+    buffer.getChannelData(1).set(fitChannel(stem[1] ?? stem[0] ?? new Float32Array(frames), frames));
+
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.connect(master);
+    source.start(0);
+  }
+
+  return ctx.startRendering();
+}
+
+function fitChannel(channel: Float32Array, frames: number): Float32Array {
+  if (channel.length === frames) return channel;
+  const result = new Float32Array(frames);
+  result.set(channel.subarray(0, Math.min(channel.length, frames)));
+  return result;
 }
 
 /** Упаковка AudioBuffer в стандартный WAV (PCM 16 бит, стерео). */
@@ -83,7 +201,6 @@ export function encodeWav(buffer: AudioBuffer): Uint8Array<ArrayBuffer> {
   view.setUint32(40, dataSize, true);
 
   // Каналы кодируются подряд: сначала все сэмплы L, затем (для стерео) R.
-  // Раньше цикл всегда писал пару сэмплов, и на моно-буфере выходил за границы DataView.
   const channelData: Float32Array[] = [];
   for (let ch = 0; ch < channels; ch++) channelData.push(buffer.getChannelData(ch));
 

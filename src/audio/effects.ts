@@ -15,12 +15,22 @@ export function createReverbImpulse(ctx: BaseAudioContext, duration = 2.5, decay
   const left = impulse.getChannelData(0);
   const right = impulse.getChannelData(1);
 
+  // Детерминированный шум: одинаковый импульс для всех стемов при экспорте,
+  // иначе сумма обработанных дорожек звучала бы иначе, чем живой микс.
+  let seed = 0x9e3779b9;
+  const random = () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+
   for (let i = 0; i < length; i++) {
     // Белый шум, затухающий по экспоненте
     const n = i / length;
     const envelope = Math.pow(1 - n, decay);
-    left[i] = (Math.random() * 2 - 1) * envelope;
-    right[i] = (Math.random() * 2 - 1) * envelope;
+    left[i] = (random() * 2 - 1) * envelope;
+    right[i] = (random() * 2 - 1) * envelope;
   }
 
   return impulse;

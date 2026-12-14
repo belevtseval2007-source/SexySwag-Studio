@@ -12,8 +12,10 @@ import { createInspector } from './ui/inspector';
 import { createMixer } from './ui/mixer';
 import { createPianoRoll } from './ui/pianoroll';
 import { createTopbar } from './ui/topbar';
+import { createVstPanel } from './ui/vst-panel';
 import { history } from './history';
 import { exportProjectToMidi, importMidiToProject } from './audio/midi';
+import { collectVstSlots } from './audio/vst';
 import Split from 'split.js';
 
 // Очистка старых сэмплов из localStorage (теперь они в ZIP)
@@ -34,6 +36,8 @@ const busy = document.createElement('div');
 busy.className = 'busy';
 busy.textContent = 'Рендер аудио…';
 
+const vstPanel = createVstPanel();
+
 const topbar = createTopbar(engine, {
   onNew: () => newProject(),
   onOpen: () => void openProject(),
@@ -45,7 +49,7 @@ const topbar = createTopbar(engine, {
 
 const arranger = createArranger(engine);
 const pianoRoll = createPianoRoll(engine);
-const inspector = createInspector(engine);
+const inspector = createInspector(engine, { onOpenVst: () => vstPanel.open() });
 const mixer = createMixer(engine);
 
 const app = document.getElementById('app');
@@ -81,7 +85,12 @@ btnMixer.textContent = 'Микшер';
 btnMixer.title = 'Показать/Скрыть Микшер (Ctrl+3)';
 btnMixer.addEventListener('click', () => togglePanel('mixer'));
 
-viewControls.append(btnPR, btnMixer);
+const btnVst = document.createElement('button');
+btnVst.textContent = 'VST3';
+btnVst.title = 'VST3-плагины для выбранной дорожки (применяются при экспорте WAV)';
+btnVst.addEventListener('click', () => vstPanel.open());
+
+viewControls.append(btnPR, btnMixer, btnVst);
 topbar.element.appendChild(viewControls);
 
 // --- Кнопки Undo / Redo ---
@@ -290,6 +299,21 @@ async function saveProject(forceDialog: boolean): Promise<void> {
 }
 
 async function exportWav(): Promise<void> {
+  const activePattern = store.project.patterns.find((pattern) => pattern.id === store.project.activePatternId)
+    ?? store.project.patterns[0];
+  const vstSlots = activePattern ? collectVstSlots([activePattern]) : [];
+  if (vstSlots.length > 0) {
+    const names = vstSlots
+      .map((slot) => `${slot.name}${slot.vendor ? ` (${slot.vendor})` : ''}\n${slot.path}`)
+      .join('\n\n');
+    const confirmed = window.confirm(
+      `Проект использует VST3-плагины:\n\n${names}\n\n` +
+      'VST3 — это нативный код, который получает доступ к вашему компьютеру. ' +
+      'Загружайте только доверенные плагины.\n\nПродолжить экспорт?',
+    );
+    if (!confirmed) return;
+  }
+
   busy.classList.add('show');
   await new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
   try {

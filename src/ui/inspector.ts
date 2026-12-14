@@ -1,14 +1,18 @@
 // Инспектор: параметры звука выбранной дорожки.
 import { store } from '../state';
 import type { AudioEngine } from '../audio/engine';
-import { OSC_TYPES, type OscType, type SynthParams, type TrackEffects } from '../types';
+import { OSC_TYPES, type OscType, type SynthParams, type Track, type TrackEffects } from '../types';
 
 export interface Inspector {
   element: HTMLElement;
   render(): void;
 }
 
-export function createInspector(engine: AudioEngine): Inspector {
+export interface InspectorOptions {
+  onOpenVst?: () => void;
+}
+
+export function createInspector(engine: AudioEngine, options: InspectorOptions = {}): Inspector {
   const root = document.createElement('aside');
   root.className = 'inspector';
 
@@ -39,6 +43,67 @@ export function createInspector(engine: AudioEngine): Inspector {
 
     // --- Эффекты ---
     renderEffects(track.id, track.effects);
+
+    // --- VST3 ---
+    renderVst(track);
+  }
+
+  function renderVst(track: Track): void {
+    const sectionTitle = document.createElement('h3');
+    sectionTitle.textContent = 'VST3';
+    sectionTitle.style.marginTop = '16px';
+    root.append(sectionTitle);
+
+    const note = document.createElement('p');
+    note.className = 'empty-hint';
+    note.style.padding = '4px 0';
+
+    if (!track.vst) {
+      note.textContent = 'VST3-эффект применяется к дорожке при экспорте WAV. В live-режиме звучит сухой сигнал.';
+      root.append(note);
+
+      const add = document.createElement('button');
+      add.textContent = 'Добавить VST3…';
+      add.addEventListener('click', () => options.onOpenVst?.());
+      root.append(add);
+      return;
+    }
+
+    const current = document.createElement('div');
+    current.className = 'vst-current';
+    const name = document.createElement('b');
+    name.textContent = track.vst.name;
+    const vendor = document.createElement('span');
+    vendor.textContent = track.vst.vendor || track.vst.subCategories || 'VST3';
+    current.append(name, vendor);
+
+    const enabledLabel = document.createElement('label');
+    enabledLabel.className = 'vst-enable';
+    const enabled = document.createElement('input');
+    enabled.type = 'checkbox';
+    enabled.checked = track.vst.enabled;
+    enabled.addEventListener('change', () => store.setTrackVstEnabled(track.id, enabled.checked));
+    const enabledText = document.createElement('span');
+    enabledText.textContent = 'Включён при экспорте';
+    enabledLabel.append(enabled, enabledText);
+
+    note.textContent = 'Плагин звучит только при экспорте WAV. Управление параметрами — в окне VST3.';
+
+    const actions = document.createElement('div');
+    actions.className = 'vst-inspector-actions';
+
+    const params = document.createElement('button');
+    params.className = 'mini';
+    params.textContent = 'Параметры…';
+    params.addEventListener('click', () => options.onOpenVst?.());
+
+    const remove = document.createElement('button');
+    remove.className = 'mini danger';
+    remove.textContent = 'Убрать';
+    remove.addEventListener('click', () => store.setTrackVst(track.id, null));
+
+    actions.append(params, remove);
+    root.append(current, enabledLabel, note, actions);
   }
 
   function renderSynthParams(id: string, params: SynthParams) {

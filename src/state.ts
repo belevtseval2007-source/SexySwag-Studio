@@ -21,6 +21,7 @@ import {
   type SynthParams,
   type Track,
   type TrackEffects,
+  type VstSlot,
 } from './types';
 import { parseProject } from './schemas';
 import { history } from './history';
@@ -297,6 +298,42 @@ export class Store {
     if (!track) return;
     this.snapshot();
     track.effects = { ...track.effects, ...patch } as TrackEffects;
+    this.changed();
+  }
+
+  /** Назначает или снимает VST3-вставку дорожки. */
+  setTrackVst(id: string, vst: VstSlot | null): void {
+    const track = this.trackById(id);
+    if (!track) return;
+    this.snapshot();
+    track.vst = vst;
+    this.changed();
+  }
+
+  /** Меняет один нормализованный параметр VST3 (0..1). */
+  setTrackVstParam(id: string, paramId: string, value: number): void {
+    const track = this.trackById(id);
+    if (!track?.vst) return;
+    this.snapshot();
+    track.vst.params[paramId] = Math.min(1, Math.max(0, value));
+    this.changed();
+  }
+
+  /** Включает или выключает VST3-вставку без удаления настроек. */
+  setTrackVstEnabled(id: string, enabled: boolean): void {
+    const track = this.trackById(id);
+    if (!track?.vst) return;
+    this.snapshot();
+    track.vst.enabled = enabled;
+    this.changed();
+  }
+
+  /** Сохраняет бинарное состояние плагина (Base64) в проект. */
+  setTrackVstState(id: string, state: string): void {
+    const track = this.trackById(id);
+    if (!track?.vst) return;
+    this.snapshot();
+    track.vst.state = state;
     this.changed();
   }
 

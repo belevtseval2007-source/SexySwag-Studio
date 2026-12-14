@@ -152,6 +152,14 @@ export function createArranger(engine: AudioEngine): Arranger {
     kind.textContent = track.kind === 'drum' ? 'ударные' : (track.kind === 'sampler' ? 'сэмплер' : 'синт');
     sub.append(kind);
 
+    if (track.vst) {
+      const vst = document.createElement('span');
+      vst.className = 'vst-badge';
+      vst.textContent = 'VST3';
+      vst.title = `${track.vst.name}${track.vst.vendor ? ` (${track.vst.vendor})` : ''} — применяется при экспорте WAV`;
+      sub.append(vst);
+    }
+
     const mute = document.createElement('button');
     mute.className = `mini${track.mute ? ' active' : ''}`;
     mute.textContent = 'M';

@@ -1,4 +1,5 @@
 // Типы для моста Electron, который preload.cjs кладёт в window.studio.
+import type { VstParameterInfo, VstPluginInfo, VstScanError } from './types';
 
 export interface SaveResult {
   saved: boolean;
@@ -28,6 +29,59 @@ export interface MidiImportResult {
 
 export type MenuCommand = 'new' | 'open' | 'save' | 'saveAs' | 'export' | 'togglePlay' | 'exportMidi' | 'importMidi';
 
+export interface VstScanResult {
+  ok: boolean;
+  plugins: VstPluginInfo[];
+  errors: VstScanError[];
+  error?: string;
+}
+
+export interface VstDirectoryResult {
+  canceled: boolean;
+  path?: string;
+}
+
+export interface VstParametersRequest {
+  pluginPath: string;
+  classId: string;
+  sampleRate: number;
+  state?: string;
+  params?: Record<string, number>;
+}
+
+export interface VstParametersResult {
+  ok: boolean;
+  parameters?: VstParameterInfo[];
+  error?: string;
+}
+
+export interface VstProcessRequest extends VstParametersRequest {
+  bpm: number;
+  /** Стерео-пары: [left, right]. */
+  channels: Float32Array[];
+}
+
+export interface VstProcessResult {
+  ok: boolean;
+  channels?: Float32Array[];
+  latencySamples?: number;
+  error?: string;
+}
+
+export interface VstStateResult {
+  ok: boolean;
+  state?: string;
+  error?: string;
+}
+
+export interface VstApi {
+  scan(extraDirs?: string[]): Promise<VstScanResult>;
+  chooseDirectory(): Promise<VstDirectoryResult>;
+  parameters(request: VstParametersRequest): Promise<VstParametersResult>;
+  state(request: VstParametersRequest): Promise<VstStateResult>;
+  process(request: VstProcessRequest): Promise<VstProcessResult>;
+}
+
 export interface StudioBridge {
   /** Сохранить проект (принимает Uint8Array ZIP-архива). */
   saveProject(bytes: Uint8Array, suggestedName?: string): Promise<SaveResult>;
@@ -38,6 +92,8 @@ export interface StudioBridge {
   exportMidi(bytes: Uint8Array, suggestedName?: string): Promise<SaveResult>;
   importMidi(): Promise<MidiImportResult>;
   onMenu(callback: (command: MenuCommand) => void): void;
+  /** VST3-хостинг доступен только в Electron. */
+  vst?: VstApi;
 }
 
 export interface WavSelftest {

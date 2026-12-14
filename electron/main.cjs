@@ -3,6 +3,7 @@
 const { app, BrowserWindow, Menu, dialog, ipcMain } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
+const vstService = require('./vst-service.cjs');
 
 // В режиме разработки URL dev-сервера Vite передаётся аргументом командной строки.
 const devFlag = process.argv.find((arg) => arg.startsWith('--renderer-url='));
@@ -237,6 +238,49 @@ ipcMain.handle('midi:import', async () => {
   }
 });
 
+// --- VST3: скан, параметры и офлайн-обработка ---
+
+ipcMain.handle('vst:scan', async (_event, extraDirs) => {
+  try {
+    return await vstService.scan(Array.isArray(extraDirs) ? extraDirs : []);
+  } catch (error) {
+    return { ok: false, plugins: [], errors: [], error: String(error) };
+  }
+});
+
+ipcMain.handle('vst:chooseDirectory', async () => {
+  const { canceled, filePaths } = await dialog.showOpenDialog({
+    title: 'Папка с VST3-плагинами',
+    properties: ['openDirectory'],
+  });
+  if (canceled || filePaths.length === 0) return { canceled: true };
+  return { canceled: false, path: filePaths[0] };
+});
+
+ipcMain.handle('vst:parameters', async (_event, request) => {
+  try {
+    return await vstService.readParameters(request || {});
+  } catch (error) {
+    return { ok: false, parameters: [], error: String(error) };
+  }
+});
+
+ipcMain.handle('vst:state', async (_event, request) => {
+  try {
+    return await vstService.readState(request || {});
+  } catch (error) {
+    return { ok: false, error: String(error) };
+  }
+});
+
+ipcMain.handle('vst:process', async (_event, request) => {
+  try {
+    return await vstService.processAudio(request || {});
+  } catch (error) {
+    return { ok: false, error: String(error) };
+  }
+});
+
 app.whenReady().then(() => {
   buildMenu();
   createWindow();
@@ -247,4 +291,8 @@ app.whenReady().then(() => {
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
+});
+
+app.on('will-quit', () => {
+  vstService.dispose();
 });

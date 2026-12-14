@@ -35,6 +35,24 @@ export const AutomationSchema = z.object({
   cutoff: z.array(AutomationPointSchema).optional(),
 }).default({});
 
+// --- VST3-вставка на дорожке ---
+
+export const VstSlotSchema = z.object({
+  /** Путь к .vst3-бандлу (каталог или файл). */
+  path: z.string().min(1),
+  /** TUID класса из метаданных VST3 — защищает от подмены плагина. */
+  classId: z.string().default(''),
+  name: z.string().default('VST3'),
+  vendor: z.string().default(''),
+  category: z.string().default(''),
+  subCategories: z.string().default(''),
+  enabled: z.boolean().default(true),
+  /** Нормализованные значения параметров: ID → 0..1. */
+  params: z.record(z.string(), z.number().min(0).max(1)).default({}),
+  /** Сохранённое состояние плагина в Base64 (необязательно). */
+  state: z.string().default(''),
+});
+
 // --- Схема эффектов ---
 
 export const TrackEffectsSchema = z.object({
@@ -69,6 +87,8 @@ const TrackBaseSchema = z.object({
   color: z.string().default('#7c5cff'),
   automation: AutomationSchema,
   effects: TrackEffectsSchema,
+  /** VST3-эффект в разрыве дорожки; применяется при экспорте WAV. */
+  vst: VstSlotSchema.nullable().default(null),
 });
 
 export const DrumTrackSchema = TrackBaseSchema.extend({
