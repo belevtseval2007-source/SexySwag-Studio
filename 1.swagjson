@@ -1,0 +1,261 @@
+{
+  "name": "Без названия",
+  "bpm": 120,
+  "swing": 0,
+  "master": 0.9,
+  "patterns": [
+    {
+      "id": "crqpaa7b",
+      "name": "Паттерн 1",
+      "length": 16,
+      "tracks": [
+        {
+          "id": "jzjdn1ni",
+          "kind": "drum",
+          "name": "Кик",
+          "voice": "kick",
+          "steps": [
+            true,
+            false,
+            false,
+            false,
+            true,
+            false,
+            false,
+            false,
+            false,
+            false,
+            true,
+            false,
+            true,
+            false,
+            false,
+            false
+          ],
+          "volume": 0.85,
+          "pan": 0,
+          "mute": false,
+          "solo": false,
+          "color": "#7c5cff",
+          "automation": {}
+        },
+        {
+          "id": "ijke5ly7",
+          "kind": "instrument",
+          "name": "Синт",
+          "notes": [
+            {
+              "step": 0,
+              "pitch": 83,
+              "length": 2,
+              "velocity": 0.9
+            },
+            {
+              "step": 0,
+              "pitch": 78,
+              "length": 2,
+              "velocity": 0.9
+            },
+            {
+              "step": 8,
+              "pitch": 79,
+              "length": 2,
+              "velocity": 0.9
+            },
+            {
+              "step": 8,
+              "pitch": 84,
+              "length": 2,
+              "velocity": 0.9
+            },
+            {
+              "step": 3,
+              "pitch": 79,
+              "length": 1,
+              "velocity": 0.9
+            },
+            {
+              "step": 4,
+              "pitch": 81,
+              "length": 1,
+              "velocity": 0.9
+            },
+            {
+              "step": 5,
+              "pitch": 80,
+              "length": 3,
+              "velocity": 0.9
+            },
+            {
+              "step": 11,
+              "pitch": 83,
+              "length": 1,
+              "velocity": 0.9
+            },
+            {
+              "step": 14,
+              "pitch": 82,
+              "length": 2,
+              "velocity": 0.9
+            },
+            {
+              "step": 12,
+              "pitch": 80,
+              "length": 1,
+              "velocity": 0.9
+            }
+          ],
+          "volume": 0.7,
+          "pan": 0,
+          "mute": false,
+          "solo": false,
+          "color": "#00e5a0",
+          "automation": {},
+          "params": {
+            "osc": "sawtooth",
+            "osc2": "square",
+            "detune": 8,
+            "attack": 0.01,
+            "decay": 0.18,
+            "sustain": 0.6,
+            "release": 0.25,
+            "cutoff": 3200,
+            "resonance": 4,
+            "octave": 0
+          }
+        },
+        {
+          "id": "lapjb5r9",
+          "kind": "drum",
+          "name": "Хлопок",
+          "voice": "clap",
+          "steps": [
+            true,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            true,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false
+          ],
+          "volume": 0.85,
+          "pan": 0,
+          "mute": false,
+          "solo": false,
+          "color": "#ff5c7a",
+          "automation": {}
+        },
+        {
+          "id": "z1igs88r",
+          "kind": "drum",
+          "name": "Хэт",
+          "voice": "hihat",
+          "steps": [
+            false,
+            true,
+            false,
+            true,
+            false,
+            false,
+            false,
+            true,
+            false,
+            true,
+            false,
+            true,
+            false,
+            false,
+            true,
+            true
+          ],
+          "volume": 0.85,
+          "pan": 0,
+          "mute": false,
+          "solo": false,
+          "color": "#ffb454",
+          "automation": {}
+        },
+        {
+          "id": "sdziyhkz",
+          "kind": "drum",
+          "name": "Открытый хэт",
+          "voice": "openhat",
+          "steps": [
+            false,
+            false,
+            false,
+            true,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            true,
+            false,
+            false,
+            true,
+            true
+          ],
+          "volume": 0.85,
+          "pan": 0,
+          "mute": false,
+          "solo": false,
+          "color": "#4dc9ff",
+          "automation": {}
+        },
+        {
+          "id": "f7n8z8vy",
+          "kind": "drum",
+          "name": "Том",
+          "voice": "tom",
+          "steps": [
+            true,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            true,
+            false,
+            false,
+            false
+          ],
+          "volume": 0.85,
+          "pan": 0,
+          "mute": false,
+          "solo": false,
+          "color": "#c77dff",
+          "automation": {}
+        }
+      ]
+    }
+  ],
+  "scenes": [
+    {
+      "id": "hketqs5v",
+      "name": "Сцена 1",
+      "sequence": [
+        "crqpaa7b"
+      ]
+    }
+  ],
+  "activePatternId": "crqpaa7b",
+  "activeSceneId": "hketqs5v"
+}
