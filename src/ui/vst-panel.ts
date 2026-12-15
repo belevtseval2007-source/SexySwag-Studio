@@ -1,8 +1,16 @@
-// Окно VST3: скан плагинов, назначение на выбранную дорожку и параметры.
+// Окно VST3: скан плагинов, назначение на выбранную дорожку, параметры и пресеты.
 import { store } from '../state';
 import { bridge } from '../bridge';
-import { captureVstState, chooseVstDirectory, loadVstParameters, scanVstPlugins } from '../audio/vst';
+import {
+  captureVstState,
+  chooseVstDirectory,
+  describeVstPlugin,
+  loadVstParameters,
+  loadVstPrograms,
+  scanVstPlugins,
+} from '../audio/vst';
 import type { VstParameterInfo, VstPluginInfo, VstScanError, VstSlot } from '../types';
+import type { VstProgram } from '../audio/vst';
 
 export interface VstPanel {
   open(): void;
@@ -18,7 +26,7 @@ export function createVstPanel(): VstPanel {
   const head = el('div', 'vst-head');
   const title = el('div', 'vst-title');
   const titleMain = el('b', '', 'VST3-плагины');
-  const titleSub = el('span', '', 'Эффекты в разрыве дорожки · применяются при экспорте WAV');
+  const titleSub = el('span', '', 'Эффекты и инструменты (VST3) на дорожках · live-превью и экспорт WAV');
   title.append(titleMain, titleSub);
 
   const closeBtn = el('button', 'vst-close', '✕');
@@ -49,7 +57,8 @@ export function createVstPanel(): VstPanel {
   const footer = el('div', 'vst-footer');
   footer.textContent =
     'VST3 — нативный код. Устанавливайте только доверенные плагины. ' +
-    'Live-воспроизведение идёт без VST; плагин применяется при экспорте WAV.';
+    'Эффекты обрабатывают сигнал дорожки, VSTi-инструменты озвучиваются из MIDI. ' +
+    'Live-превью пересчитывает паттерн через плагин при воспроизведении.';
   modal.append(head, target, toolbar, body, footer);
   overlay.append(modal);
   document.body.append(overlay);
@@ -59,6 +68,8 @@ export function createVstPanel(): VstPanel {
   let scanning = false;
   let scanned = false;
   let extraDirs: string[] = [];
+  let programs: VstProgram[] = [];
+  let programsError = '';
   let selected: VstPluginInfo | null = null;
   let parameters: VstParameterInfo[] = [];
   let parametersFor = '';
@@ -105,7 +116,10 @@ export function createVstPanel(): VstPanel {
       return;
     }
     if (!scanned && !scanning) void scan();
-    else if (slot) void ensureParameters(slot);
+    else if (slot) {
+      void ensureParameters(slot);
+      void ensurePrograms(slot);
+    }
   }
 
   function close(): void {
@@ -186,14 +200,16 @@ export function createVstPanel(): VstPanel {
       const item = el('button', 'vst-item');
       if (selected && samePlugin(plugin, selected)) item.classList.add('selected');
       if (isCurrent(plugin)) item.classList.add('current');
-      if (!isEffectPlugin(plugin)) item.classList.add('unsupported');
 
       const name = el('b', '', plugin.name);
       const vendor = el('span', '', plugin.vendor || 'без вендора');
       const meta = el('small', '', [plugin.subCategories || plugin.category, plugin.path].filter(Boolean).join(' · '));
       item.append(name, vendor, meta);
-      if (!isEffectPlugin(plugin)) {
-        item.append(el('small', 'vst-unsupported', 'Инструмент — вставки пока поддерживают только эффекты'));
+      const kind = plugin.hintedKind ?? 'unknown';
+      if (kind === 'instrument') {
+        item.append(el('small', 'vst-kind', 'Инструмент'));
+      } else if (kind === 'unknown') {
+        item.append(el('small', 'vst-kind', 'Тип определится при назначении'));
       }
       item.title = plugin.path;
       item.addEventListener('click', () => {
@@ -231,17 +247,25 @@ export function createVstPanel(): VstPanel {
       details.append(info);
 
       const isCurrent = current && samePlugin(selected, pluginFromSlot(current));
-      const supported = isEffectPlugin(selected);
+      const trackKind = track.kind; // drum | instrument | sampler
       const actions = el('div', 'vst-actions');
 
-      if (!supported) {
-        actions.append(el('span', 'vst-error', 'VST3-инструменты пока не поддерживаются: вставка работает только с эффектами.'));
-      } else if (!isCurrent) {
-        const assign = el('button', 'primary', current ? 'Заменить VST3' : 'Назначить на дорожку');
-        assign.addEventListener('click', () => assignPlugin(track.id, selected as VstPluginInfo));
-        actions.append(assign);
+      if (!isCurrent) {
+        const assignEffect = el('button', 'primary', current ? 'Заменить как эффект' : 'Назначить как эффект');
+        assignEffect.title = 'Вставка в разрыв сигнала дорожки (аудио→плагин)';
+        assignEffect.addEventListener('click', () => assignPlugin(track.id, selected as VstPluginInfo, 'effect'));
+        actions.append(assignEffect);
+
+        // Инструменты логично ставить на дорожки с нотами (не ударные).
+        if (trackKind !== 'drum') {
+          const assignInst = el('button', '', current ? 'Заменить как инструмент' : 'Назначить как инструмент');
+          assignInst.title = 'Дорожка озвучивается плагином из MIDI-нот VSTi';
+          assignInst.addEventListener('click', () => assignPlugin(track.id, selected as VstPluginInfo, 'instrument'));
+          actions.append(assignInst);
+        }
       } else {
-        const hint = el('span', 'vst-ok', 'Плагин уже назначен на эту дорожку.');
+        const kindLabel = current?.kind === 'instrument' ? 'инструмент' : 'эффект';
+        const hint = el('span', 'vst-ok', `Плагин уже назначен на эту дорожку (${kindLabel}).`);
         actions.append(hint);
       }
 
@@ -253,6 +277,8 @@ export function createVstPanel(): VstPanel {
           parametersFor = '';
           parametersError = '';
           stateStatus = '';
+          programs = [];
+          programsError = '';
           renderList();
           renderDetails();
         });
@@ -302,6 +328,9 @@ export function createVstPanel(): VstPanel {
         : (stateStatus.startsWith('Состояние') ? 'vst-ok' : 'vst-empty');
       section.append(el('p', statusClass, stateStatus));
     }
+
+    // Пресеты/программы плагина (IUnitInfo). Доступны для эффектов и инструментов.
+    section.append(renderProgramSection(trackId, slot));
 
     const key = slotKey(slot);
     if (parametersLoading && parametersFor === key) {
@@ -353,9 +382,10 @@ export function createVstPanel(): VstPanel {
     return row;
   }
 
-  function assignPlugin(trackId: string, plugin: VstPluginInfo): void {
-    if (!isEffectPlugin(plugin)) return;
-    const slot: VstSlot = {
+  async function assignPlugin(trackId: string, plugin: VstPluginInfo, requestedKind?: 'effect' | 'instrument'): Promise<void> {
+    // Если клиент выбрал «инструмент», доверяем выбору пользователя.
+    const hinted = plugin.hintedKind === 'unknown' ? undefined : plugin.hintedKind;
+      const slot: VstSlot = {
       path: plugin.path,
       classId: plugin.classId,
       name: plugin.name,
@@ -363,18 +393,32 @@ export function createVstPanel(): VstPanel {
       category: plugin.category,
       subCategories: plugin.subCategories,
       enabled: true,
+      kind: requestedKind ?? hinted,
+      program: null,
       params: {},
       state: '',
     };
+    // Для гибридных/неоднозначных плагинов уточняем реальный тип по шинам.
+    if (!slot.kind) {
+      try {
+        const info = await describeVstPlugin(slot);
+        if (info.ok && info.kind) slot.kind = info.kind;
+      } catch {
+        // Оставляем как есть.
+      }
+    }
     store.setTrackVst(trackId, slot);
     parameters = [];
     parametersFor = '';
     parametersError = '';
     stateStatus = '';
+    programs = [];
+    programsError = '';
     selected = plugin;
     renderList();
     renderDetails();
     void ensureParameters(slot);
+    void ensurePrograms(slot);
   }
 
   async function ensureParameters(slot: VstSlot): Promise<void> {
@@ -392,6 +436,71 @@ export function createVstPanel(): VstPanel {
     parameters = result.parameters;
     parametersError = result.ok ? '' : (result.error || 'Не удалось загрузить параметры');
     renderDetails();
+  }
+
+  async function ensurePrograms(slot: VstSlot): Promise<void> {
+    const result = await loadVstPrograms(slot);
+    programs = result.ok && result.programs ? result.programs : [];
+    programsError = result.ok ? '' : (result.error || 'Пресеты недоступны');
+    renderDetails();
+  }
+
+  /** Секция выбора пресета/программы плагина. */
+  function renderProgramSection(trackId: string, slot: VstSlot): HTMLElement {
+    const wrap = el('div', 'vst-programs');
+
+    const row = el('div', 'vst-param-top');
+    const label = el('span', '', 'Пресет');
+    const refresh = el('button', 'mini', 'Обновить пресеты');
+    row.append(label, refresh);
+    refresh.addEventListener('click', () => void ensurePrograms(slot));
+
+    wrap.append(row);
+
+    if (programsError) {
+      wrap.append(el('p', 'vst-error', programsError));
+      return wrap;
+    }
+
+    if (programs.length === 0) {
+      wrap.append(el('p', 'vst-empty', 'Плагин не сообщает пресетов/программ.'));
+      return wrap;
+    }
+
+    const select = document.createElement('select');
+    const noneOpt = document.createElement('option');
+    noneOpt.value = '';
+    noneOpt.textContent = '— без пресета —';
+    select.append(noneOpt);
+
+    const current = slot.program;
+    for (const program of programs) {
+      const opt = document.createElement('option');
+      opt.value = String(program.programIndex);
+      opt.dataset.unitId = String(program.unitId);
+      opt.textContent = program.name;
+      if (
+        current &&
+        current.programIndex === program.programIndex &&
+        current.unitId === program.unitId
+      ) {
+        opt.selected = true;
+      }
+      select.append(opt);
+    }
+
+    select.addEventListener('change', () => {
+      const value = select.value;
+      if (!value) {
+        store.setTrackVstProgram(trackId, null);
+        return;
+      }
+      const unitId = Number(select.selectedOptions[0]?.dataset.unitId ?? programs[0]?.unitId);
+      store.setTrackVstProgram(trackId, { unitId, programIndex: Number(value) });
+    });
+
+    wrap.append(select);
+    return wrap;
   }
 
   function isCurrent(plugin: VstPluginInfo): boolean {
@@ -429,14 +538,6 @@ function matchesFilter(plugin: VstPluginInfo, filter: string): boolean {
     .join(' ')
     .toLowerCase();
   return haystack.includes(filter);
-}
-
-function isEffectPlugin(plugin: VstPluginInfo): boolean {
-  return plugin.subCategories
-    .toLowerCase()
-    .split('|')
-    .map((part) => part.trim())
-    .includes('fx');
 }
 
 function formatNormalized(value: number): string {

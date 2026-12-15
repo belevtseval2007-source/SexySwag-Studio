@@ -199,6 +199,16 @@ store.subscribe(() => {
   topbar.syncFromStore();
 });
 
+// Пересчёт VST live-превью при изменении параметров/пресета/слота (с дебаунсом).
+let vstPreviewTimer: ReturnType<typeof setTimeout> | null = null;
+store.onVstChange = () => {
+  if (!engine.playing) return;
+  if (vstPreviewTimer) clearTimeout(vstPreviewTimer);
+  vstPreviewTimer = setTimeout(() => {
+    void engine.refreshVstPreview();
+  }, 80);
+};
+
 function render(): void {
   arranger.render();
   pianoRoll.render();

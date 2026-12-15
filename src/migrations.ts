@@ -2,7 +2,7 @@
 // Здесь описаны функции, которые обновляют структуру проекта с одной версии на другую.
 
 /** Текущая актуальная версия проекта. */
-export const CURRENT_SCHEMA_VERSION = 3;
+export const CURRENT_SCHEMA_VERSION = 4;
 
 /**
  * Миграция с версии 1 на версию 2.
@@ -48,6 +48,39 @@ function migrateFrom2To3(oldProject: any): any {
 }
 
 /**
+ * Миграция с версии 3 на версию 4.
+ * В версии 4 у VST-вставок появились поля `kind` (effect/instrument) и
+ * `program` (выбранный пресет). Старые проекты получают эти поля по умолчанию.
+ */
+function migrateFrom3To4(oldProject: any): any {
+  const project = { ...oldProject };
+
+  if (Array.isArray(project.patterns)) {
+    project.patterns = project.patterns.map((pattern: any) => {
+      if (!pattern || !Array.isArray(pattern.tracks)) return pattern;
+      return {
+        ...pattern,
+        tracks: pattern.tracks.map((track: any) => {
+          if (!track || typeof track !== 'object' || !track.vst) return track;
+          return {
+            ...track,
+            vst: {
+              ...track.vst,
+              // kind определяется автоматически при загрузке плагина.
+              kind: track.vst.kind ?? undefined,
+              program: track.vst.program ?? null,
+            },
+          };
+        }),
+      };
+    });
+  }
+
+  project.schemaVersion = 4;
+  return project;
+}
+
+/**
  * Главная функция миграции.
  * Принимает любой объект (из JSON) и возвращает объект актуальной версии.
  */
@@ -66,12 +99,10 @@ export function migrateProject(raw: any): any {
     project = migrateFrom2To3(project);
     version = 3;
   }
-
-  // В будущем здесь будут новые миграции:
-  // if (version === 3) {
-  //   project = migrateFrom3To4(project);
-  //   version = 4;
-  // }
+  if (version === 3) {
+    project = migrateFrom3To4(project);
+    version = 4;
+  }
 
   return project;
 }

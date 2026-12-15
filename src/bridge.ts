@@ -47,6 +47,8 @@ export interface VstParametersRequest {
   sampleRate: number;
   state?: string;
   params?: Record<string, number>;
+  /** Выбранный пресет/программа (unitId + programIndex из VstProgram). */
+  program?: { unitId: number; programIndex: number } | null;
 }
 
 export interface VstParametersResult {
@@ -74,12 +76,59 @@ export interface VstStateResult {
   error?: string;
 }
 
+/** Инструментальный VSTi-рендер: только MIDI-события, без аудио-входа. */
+export interface VstInstrumentRequest extends VstParametersRequest {
+  /** Длина выходного буфера в сэмплах. */
+  length: number;
+  /** MIDI-события в возрастающем порядке по offset (сэмплы). */
+  events: VstMidiEvent[];
+}
+
+export type VstMidiEvent =
+  | { type: 'noteOn'; note: number; velocity: number; channel?: number; offset: number }
+  | { type: 'noteOff'; note: number; velocity?: number; channel?: number; offset: number }
+  | { type: 'controller'; controllerNumber: number; controllerValue: number; channel?: number; offset: number }
+  | { type: 'pitchBend'; value: number; channel?: number; offset: number };
+
+export interface VstDescribeResult {
+  ok: boolean;
+  kind?: 'effect' | 'instrument';
+  name?: string;
+  vendor?: string;
+  version?: string;
+  category?: string;
+  subCategories?: string;
+  classId?: string;
+  numAudioInputs?: number;
+  numAudioOutputs?: number;
+  numMidiInputs?: number;
+  hasController?: boolean;
+  error?: string;
+}
+
+export interface VstProgram {
+  unitId: number;
+  listId: number;
+  programIndex: number;
+  name: string;
+}
+
+export interface VstProgramsResult {
+  ok: boolean;
+  programs?: VstProgram[];
+  hasPrograms?: boolean;
+  error?: string;
+}
+
 export interface VstApi {
   scan(extraDirs?: string[]): Promise<VstScanResult>;
   chooseDirectory(): Promise<VstDirectoryResult>;
+  describe(request: VstParametersRequest): Promise<VstDescribeResult>;
+  programs(request: VstParametersRequest): Promise<VstProgramsResult>;
   parameters(request: VstParametersRequest): Promise<VstParametersResult>;
   state(request: VstParametersRequest): Promise<VstStateResult>;
   process(request: VstProcessRequest): Promise<VstProcessResult>;
+  instrument(request: VstInstrumentRequest): Promise<VstProcessResult>;
 }
 
 export interface StudioBridge {

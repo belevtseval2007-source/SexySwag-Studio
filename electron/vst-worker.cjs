@@ -22,6 +22,12 @@ function handle(message) {
       case 'inspect':
         result = vst.inspectPlugin(payload && payload.path);
         break;
+      case 'describe':
+        result = vst.describe(payload || {});
+        break;
+      case 'programs':
+        result = vst.readPrograms(payload || {});
+        break;
       case 'parameters':
         result = vst.readParameters(payload || {});
         break;
@@ -30,6 +36,9 @@ function handle(message) {
         break;
       case 'process':
         result = vst.processAudio(payload || {});
+        break;
+      case 'instrument':
+        result = vst.processInstrument(payload || {});
         break;
       default:
         throw new Error(`Неизвестное действие VST-хоста: ${String(action)}`);

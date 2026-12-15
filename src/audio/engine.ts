@@ -5,6 +5,7 @@ import { scheduleStep, stepDuration, STEPS_PER_BEAT } from './schedule';
 import { triggerDrum } from './drums';
 import { playNote } from './synth';
 import { ReverbEffect, DelayEffect } from './effects';
+import { renderVstPreview } from './vst-preview';
 
 /** Интервал таймера планирования, мс. */
 const LOOKAHEAD_MS = 25;
@@ -43,6 +44,13 @@ export class AudioEngine {
   private step = 0;
   private nextTime = 0;
   private drawnStep = -1;
+
+  // VST live-превью: буфер отрендеренного микса и его источник.
+  private vstSource: AudioBufferSourceNode | null = null;
+  private vstGain: GainNode | null = null;
+  private vstPreviewToken = 0;
+  /** true, пока VST-превью активно: VST-дорожки молчат в живой сетке (их озвучивает превью). */
+  private vstActive = false;
 
   constructor(getProject: () => Project) {
     this.getProject = getProject;
@@ -134,6 +142,10 @@ export class AudioEngine {
     this.nextTime = ctx.currentTime + 0.08;
     this.playing = true;
 
+    // VST live-превью: рендерим буфер паттерна и запускаем его с тем же стартом.
+    this.vstPreviewToken += 1;
+    void this.refreshVstPreview();
+
     this.timer = setInterval(() => this.tick(), LOOKAHEAD_MS);
     const loop = () => {
       this.follow();
@@ -144,6 +156,7 @@ export class AudioEngine {
 
   stop(): void {
     this.playing = false;
+    this.stopVstPreview();
     if (this.timer !== null) {
       clearInterval(this.timer);
       this.timer = null;
@@ -157,6 +170,70 @@ export class AudioEngine {
   toggle(): void {
     if (this.playing) this.stop();
     else void this.start();
+  }
+
+  /**
+   * Пересчитывает и запускает VST live-превью текущего паттерна.
+   * При воспроизведении буфер зацикливается и подаётся в мастер.
+   */
+  async refreshVstPreview(): Promise<void> {
+    const project = this.getProject();
+    const token = ++this.vstPreviewToken;
+    let channels: Float32Array[] | null;
+    try {
+      channels = await renderVstPreview(project);
+    } catch {
+      channels = null;
+    }
+    if (token !== this.vstPreviewToken) return; // пришёл устаревший результат
+    if (!this.playing || !channels) {
+      this.stopVstPreview();
+      return;
+    }
+    const { ctx, master } = this.ensure();
+    this.stopVstPreview();
+
+    const buffer = ctx.createBuffer(2, channels[0]!.length, ctx.sampleRate);
+    (buffer.getChannelData(0) as Float32Array).set(channels[0] as Float32Array);
+    (buffer.getChannelData(1) as Float32Array).set(
+      (channels[1] ?? channels[0]) as Float32Array,
+    );
+
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.loop = true;
+    const gain = ctx.createGain();
+    gain.gain.value = 1;
+    source.connect(gain);
+    gain.connect(master);
+
+    const startAt = Math.max(ctx.currentTime + 0.05, this.nextTime);
+    source.start(startAt);
+    this.vstSource = source;
+    this.vstGain = gain;
+    this.vstActive = channels.length > 0;
+  }
+
+  private stopVstPreview(): void {
+    try {
+      this.vstSource?.stop();
+    } catch {
+      // Источник ещё не запущен или уже остановлен.
+    }
+    try {
+      this.vstSource?.disconnect();
+      this.vstGain?.disconnect();
+    } catch {
+      // Ничего.
+    }
+    this.vstSource = null;
+    this.vstGain = null;
+    this.vstActive = false;
+  }
+
+  /** Останавливает только VST-превью, сохраняя живой Web Audio. */
+  stopVst(): void {
+    this.stopVstPreview();
   }
 
   private tick(): void {
@@ -173,10 +250,16 @@ export class AudioEngine {
     const sd = stepDuration(project.bpm);
     const horizon = this.ctx.currentTime + SCHEDULE_AHEAD;
 
+    // При активном VST-превью дорожки с VST3 не озвучиваются живой сеткой Web Audio:
+    // их (уже с плагином) играет превью-буфер. Иначе был бы двойной звук.
+    const livePatterns = project.patterns.map((p) =>
+      this.vstActive ? { ...p, tracks: p.tracks.filter((t) => !t.vst?.enabled) } : p,
+    );
+
     while (this.nextTime < horizon) {
       const currentSeqIndex = Math.floor(this.step / firstPatternLength) % sequence.length;
       const currentPatternId = sequence[currentSeqIndex];
-      const currentPattern = project.patterns.find((p) => p.id === currentPatternId) || project.patterns[0]!;
+      const currentPattern = livePatterns.find((p) => p.id === currentPatternId) || livePatterns[0]!;
       
       const scheduledStep = this.step % currentPattern.length;
       

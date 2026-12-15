@@ -1,9 +1,13 @@
 // Хостинг VST3-плагинов в отдельном Node-процессе.
 // Плагины — нативный код, поэтому renderer никогда не загружает их напрямую:
 // только worker получает путь, метаданные и аудиоблоки через IPC.
+//
+// Поддерживаются VST3-эффекты (офлайн/WAV и live-превью) и VST3-инструменты
+// (VSTi): для инструментов аудио генерируется из MIDI-событий. Также
+// доступны программы/пресеты плагина (IUnitInfo // IProgramListData).
 const fs = require('node:fs');
 const path = require('node:path');
-const { Host } = require('nvst3-host');
+const { Host, MediaType, BusDirection, BusType } = require('nvst3-host');
 
 const BLOCK_SIZE = 512;
 
@@ -46,7 +50,18 @@ function pluginInfo(info) {
     category: info.category,
     subCategories: info.subCategories,
     classId: info.classId,
+    // Настоящий вид (эффект или инструмент) выясняется при загрузке, потому что
+    // модуль может экспортировать несколько классов. Здесь показываем то, что
+    // заявил производитель.
+    hintedKind: classifyHint(info),
   };
+}
+
+function classifyHint(info) {
+  const subs = String(info.subCategories || info.category || '').toLowerCase();
+  if (subs.includes('instrument') || subs.includes('synth') || subs.includes('sampler')) return 'instrument';
+  if (subs.includes('fx') || subs.includes('effect')) return 'effect';
+  return 'unknown';
 }
 
 /**
@@ -71,12 +86,14 @@ function createPlugin(request) {
   const host = new Host({
     sampleRate,
     maxBlockSize: BLOCK_SIZE,
-    // Запас под стерео + sidechain/многоканальные шины. Плагин использует
-    // только те каналы, которые объявлены в его шинах.
+    // Большой запас каналов, чтобы покрыть стерео, sidechain и многоканальные шины.
+    // Плагин использует только те каналы, которые объявлены в его шинах.
     audioInputs: 8,
     audioOutputs: 8,
-    sampleSize: 32,
-    processMode: 'offline',
+    sampleSize: Number(request.sampleSize) === 64 ? 64 : 32,
+    processMode: request.processMode === 'realtime' ? 'realtime'
+      : request.processMode === 'prefetch' ? 'prefetch'
+      : 'offline',
   });
   const plugin = host.load(request.pluginPath);
   const info = plugin.getInfo();
@@ -92,10 +109,22 @@ function createPlugin(request) {
   return { plugin, info };
 }
 
+/** Применяет сохранённое состояние, нормализованные параметры и программу/пресет. */
 function applySettings(plugin, request) {
   if (request.state) {
     const state = Buffer.from(String(request.state), 'base64');
     if (state.length > 0) plugin.loadState(state);
+  }
+
+  // Программа/пресет выбирается из IUnitInfo (после загрузки состояния, чтобы
+  // выбранная программа перекрыла программные параметры из state).
+  const program = request.program;
+  if (program && Number.isInteger(program.unitId) && Number.isInteger(program.programIndex)) {
+    try {
+      plugin.selectProgram(Number(program.unitId), Number(program.programIndex));
+    } catch {
+      // Плагин без IUnitInfo — игнорируем выбор программы.
+    }
   }
 
   if (request.params && typeof request.params === 'object') {
@@ -107,6 +136,132 @@ function applySettings(plugin, request) {
       changes.push({ id, value: Math.min(1, Math.max(0, value)) });
     }
     if (changes.length > 0) plugin.setParameters(changes);
+  }
+}
+
+/**
+ * Определяет «настоящий» тип плагина по шинам: наличие MIDI-входа и аудио-входа.
+ * VSTi-инструменты обычно имеют event (MIDI) вход без аудио-входа (или с ним,
+ * для эффект-подобных гибридов); эффекты — аудио-вход и, как правило, нет MIDI.
+ */
+function resolveKind(plugin, info) {
+  const snapshot = plugin.getPluginInfo();
+  const midiInputs = (snapshot.eventInputBuses || []).filter((b) => b.active !== false);
+  const audioInputs = (snapshot.audioInputBuses || []).filter((b) => b.active !== false);
+  const hasMidiIn = midiInputs.length > 0;
+  const hasAudioIn = audioInputs.length > 0;
+
+  // Инструмент: есть MIDI-вход и нет аудио-входа (чистый VSTi).
+  if (hasMidiIn && !hasAudioIn) return 'instrument';
+  // Явный инструмент, заявленный в сабкатегориях, даже при наличии аудио-входа.
+  const subs = String(info.subCategories || '').toLowerCase();
+  if (hasMidiIn && (subs.includes('instrument') || subs.includes('synth') || subs.includes('sampler'))) {
+    return 'instrument';
+  }
+  // Всё остальное — эффект (в т.ч. гибриды с аудио и MIDI-входом).
+  return 'effect';
+}
+
+/** Возвращает подпись плагина вместе с определённым типом (effect/instrument). */
+function describe(request) {
+  let plugin = null;
+  try {
+    ({ plugin } = createPlugin(request));
+    plugin.setActive(true);
+    plugin.setProcessing(true);
+    applySettings(plugin, request);
+    try {
+      plugin.process({ numSamples: 0 });
+    } catch {
+      // flush-блок не обязателен.
+    }
+    const info = plugin.getInfo();
+    return {
+      ok: true,
+      kind: resolveKind(plugin, info),
+      name: info.name,
+      vendor: info.vendor,
+      version: info.version,
+      category: info.category,
+      subCategories: info.subCategories,
+      classId: info.classId,
+      numAudioInputs: info.numAudioInputs,
+      numAudioOutputs: info.numAudioOutputs,
+      numMidiInputs: info.numMidiInputs,
+      hasController: info.hasController,
+    };
+  } catch (error) {
+    return { ok: false, error: errorMessage(error) };
+  } finally {
+    if (plugin) plugin.dispose();
+  }
+}
+
+/** Возвращает программы/пресеты плагина верхнего уровня (IUnitInfo). */
+function readPrograms(request) {
+  let plugin = null;
+  try {
+    ({ plugin } = createPlugin(request));
+    plugin.setActive(true);
+    plugin.setProcessing(true);
+    applySettings(plugin, request || {});
+    try {
+      plugin.process({ numSamples: 0 });
+    } catch {
+      // См. describe.
+    }
+
+    const programs = [];
+    const unitCount = plugin.getUnitCount();
+
+    // Строим соответствие listId -> programCount из IUnitInfo::getProgramListInfo.
+    const listIdToCount = new Map();
+    const listCount = plugin.getProgramListCount();
+    for (let listIndex = 0; listIndex < listCount; listIndex++) {
+      try {
+        const listInfo = plugin.getProgramListInfo(listIndex);
+        if (listInfo) listIdToCount.set(listInfo.id, listInfo.programCount);
+      } catch {
+        // Плагин может кидать исключения на пустых списках.
+      }
+    }
+
+    // Проходим по всем unit'ам и их program-list'ам.
+    for (let unitIndex = 0; unitIndex < unitCount; unitIndex++) {
+      let unit;
+      try {
+        unit = plugin.getUnitInfo(unitIndex);
+      } catch {
+        continue;
+      }
+      if (unit.programListId < 0) continue;
+
+      const listId = unit.programListId;
+      const programCount = listIdToCount.has(listId) ? listIdToCount.get(listId) : 0;
+
+      for (let programIndex = 0; programIndex < programCount; programIndex++) {
+        let name = '';
+        try {
+          name = plugin.getProgramName(listId, programIndex);
+        } catch {
+          name = `Программа ${programIndex + 1}`;
+        }
+        programs.push({
+          unitId: unit.id,
+          listId,
+          programIndex,
+          name: name || `Программа ${programIndex + 1}`,
+        });
+      }
+    }
+
+    // Если IUnitInfo не реализован, но заявление параметров всё равно читается,
+    // вернём пустой список — пресеты недоступны.
+    return { ok: true, programs, hasPrograms: programs.length > 0 };
+  } catch (error) {
+    return { ok: false, programs: [], hasPrograms: false, error: errorMessage(error) };
+  } finally {
+    if (plugin) plugin.dispose();
   }
 }
 
@@ -168,6 +323,136 @@ function padChannel(channel, length) {
   return result;
 }
 
+/** Добавляет все MIDI-события (NoteOn/NoteOff) в плагин в порядке возрастания offset. */
+function scheduleMidi(plugin, events) {
+  const sorted = [...events].sort((a, b) => a.offset - b.offset);
+  for (const ev of sorted) {
+    if (ev.type === 'noteOn') {
+      plugin.addMidiEvent({
+        type: 1, // MidiEventType.NoteOn
+        channel: ev.channel ?? 0,
+        note: ev.note,
+        velocity: Math.min(1, Math.max(0, ev.velocity ?? 0.8)),
+        sampleOffset: ev.offset,
+      });
+    } else if (ev.type === 'noteOff') {
+      plugin.addMidiEvent({
+        type: 0, // MidiEventType.NoteOff
+        channel: ev.channel ?? 0,
+        note: ev.note,
+        velocity: 0,
+        sampleOffset: ev.offset,
+      });
+    } else if (ev.type === 'controller') {
+      plugin.addMidiEvent({
+        type: 3, // MidiEventType.Controller
+        channel: ev.channel ?? 0,
+        controllerNumber: ev.controllerNumber,
+        controllerValue: Math.min(127, Math.max(0, Math.round(ev.controllerValue * 127))),
+        sampleOffset: ev.offset,
+      });
+    } else if (ev.type === 'pitchBend') {
+      plugin.addMidiEvent({
+        type: 6, // MidiEventType.PitchBend
+        channel: ev.channel ?? 0,
+        pitchBend: ev.value ?? 0,
+        sampleOffset: ev.offset,
+      });
+    }
+  }
+}
+
+/**
+ * Рендерит VSTi-инструмент: принимает только MIDI-события (без аудио-входа)
+ * и возвращает сгенерированное плагином стерео-аудио.
+ * events: [{ type:'noteOn'|'noteOff'|..., note, velocity, channel, offset }]
+ */
+function processInstrument(request) {
+  let plugin = null;
+  try {
+    ({ plugin } = createPlugin(request));
+
+    const info = plugin.getInfo();
+    const length = Math.max(0, Number(request.length) || 0);
+    if (length <= 0) throw new Error('Пустой буфер инструмента');
+    if (info.numAudioOutputs === 0) {
+      throw new Error('VST3-модуль не имеет аудиовыхода — это не инструмент');
+    }
+
+    plugin.setActive(true);
+    plugin.setProcessing(true);
+    applySettings(plugin, request);
+    try {
+      plugin.process({ numSamples: 0 });
+    } catch {
+      // flush не обязателен.
+    }
+
+    const snapshot = plugin.getPluginInfo();
+    const outputBuses = Array.isArray(snapshot.audioOutputBuses) &&
+      snapshot.audioOutputBuses.length > 0
+      ? snapshot.audioOutputBuses.filter((bus) => bus.active !== false)
+      : [{ index: 0, channelCount: 2, active: true }];
+    if (outputBuses.length === 0) {
+      outputBuses.push({ index: 0, channelCount: 2, active: true });
+    }
+    const mainOutputIndex = Math.max(0, outputBuses.findIndex((b) => Number(b.index) === 0));
+    const busOutputs = outputBuses.map((bus) => Array.from(
+      { length: Math.max(1, Number(bus.channelCount) || 2) },
+      () => new Float32Array(length),
+    ));
+
+    // Входы инструмента — тишина (или событийные шины, события кладутся отдельно).
+    // Аудио-входа у чистого VSTi нет.
+    const audioInCount = Math.max(0, info.numAudioInputs);
+    const busInputs = audioInCount > 0
+      ? [Array.from({ length: Math.min(2, audioInCount) }, () => new Float32Array(length))]
+      : [];
+
+    // MIDI-события распределяются по блокам.
+    const events = Array.isArray(request.events) ? request.events : [];
+    for (let offset = 0; offset < length; offset += BLOCK_SIZE) {
+      const count = Math.min(BLOCK_SIZE, length - offset);
+      const blockEvents = events.filter((e) => e.offset >= offset && e.offset < offset + count);
+      if (blockEvents.length > 0) {
+        scheduleMidi(plugin, blockEvents.map((e) => ({ ...e, offset: e.offset - offset })));
+      }
+
+      const inputs = busInputs.map((channels) =>
+        channels.map((channel) => channel.subarray(offset, offset + count)),
+      );
+      const outputs = busOutputs.map((channels) =>
+        channels.map((channel) => channel.subarray(offset, offset + count)),
+      );
+      plugin.process({ inputs, outputs, numSamples: count });
+      plugin.clearEvents();
+    }
+
+    const mainOutput = busOutputs[mainOutputIndex] || busOutputs[0] || [];
+    const outL = mainOutput[0] || new Float32Array(length);
+    const outR = mainOutput[1] || outL;
+
+    let latency = 0;
+    try {
+      latency = plugin.getLatency() || 0;
+    } catch {
+      latency = 0;
+    }
+    if (latency > 0 && latency < length) {
+      outL.copyWithin(0, latency);
+      outR.copyWithin(0, latency);
+      outL.fill(0, length - latency);
+      outR.fill(0, length - latency);
+    }
+
+    return { ok: true, channels: [outL, outR], latencySamples: latency };
+  } catch (error) {
+    return { ok: false, error: errorMessage(error) };
+  } finally {
+    if (plugin) plugin.dispose();
+  }
+}
+
 /**
  * Прогоняет стерео-буфер через VST3-эффект.
  * Возвращает обработанные каналы и компенсирует заявленную плагином задержку.
@@ -179,7 +464,7 @@ function processAudio(request) {
 
     const info = plugin.getInfo();
     if (info.numAudioInputs === 0) {
-      throw new Error('Это VST3-инструмент без аудиовхода; вставка поддерживает только эффекты');
+      throw new Error('У этого плагина нет аудиовхода — похоже, это инструмент; используйте инструментальную дорожку');
     }
     if (info.numAudioOutputs === 0) {
       throw new Error('У VST3-плагина нет аудиовыхода');
@@ -314,7 +599,10 @@ function readState(request) {
 
 module.exports = {
   inspectPlugin,
+  describe,
+  readPrograms,
   readParameters,
   readState,
   processAudio,
+  processInstrument,
 };

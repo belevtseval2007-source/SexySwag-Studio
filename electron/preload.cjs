@@ -21,13 +21,16 @@ contextBridge.exposeInMainWorld('studio', {
   /** Импортировать MIDI-файл. */
   importMidi: () => ipcRenderer.invoke('midi:import'),
 
-  /** VST3-хостинг: скан, параметры и офлайн-обработка. */
+  /** VST3-хостинг: скан, параметры, состояние, обработка и VSTi-инструменты. */
   vst: {
     scan: (extraDirs) => ipcRenderer.invoke('vst:scan', extraDirs),
     chooseDirectory: () => ipcRenderer.invoke('vst:chooseDirectory'),
+    describe: (request) => ipcRenderer.invoke('vst:describe', request),
+    programs: (request) => ipcRenderer.invoke('vst:programs', request),
     parameters: (request) => ipcRenderer.invoke('vst:parameters', request),
     state: (request) => ipcRenderer.invoke('vst:state', request),
     process: (request) => ipcRenderer.invoke('vst:process', request),
+    instrument: (request) => ipcRenderer.invoke('vst:instrument', request),
   },
   
   /** Команды из системного меню приложения. */

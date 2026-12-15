@@ -1,6 +1,19 @@
 // Клиент VST3: renderer общается с нативным хостом только через preload/IPC.
 import { bridge } from '../bridge';
-import type { VstParameterInfo, VstPluginInfo, VstScanError, VstSlot } from '../types';
+import type {
+  VstDescribeResult,
+  VstInstrumentRequest,
+  VstProgramsResult,
+} from '../bridge';
+import type {
+  VstParameterInfo,
+  VstPluginInfo,
+  VstScanError,
+  VstSlot,
+  VstMidiEvent,
+} from '../types';
+
+export type { VstProgram } from '../bridge';
 
 export interface VstScanOutcome {
   ok: boolean;
@@ -117,6 +130,7 @@ export async function processWithVst(
     bpm,
     state: slot.state || undefined,
     params: slot.params,
+    program: slot.program || undefined,
     channels,
   });
 
@@ -127,6 +141,81 @@ export async function processWithVst(
   return result.channels.map((channel) =>
     channel instanceof Float32Array ? channel : Float32Array.from(channel),
   );
+}
+
+export async function describeVstPlugin(slot: VstSlot, sampleRate = 44100): Promise<VstDescribeResult> {
+  const api = bridge()?.vst;
+  if (!api) return { ok: false, error: 'VST3-хостинг доступен только в Electron' };
+  try {
+    return await api.describe({
+      pluginPath: slot.path,
+      classId: slot.classId,
+      sampleRate,
+    });
+  } catch (error) {
+    return { ok: false, error: String(error) };
+  }
+}
+
+export async function loadVstPrograms(slot: VstSlot, sampleRate = 44100): Promise<VstProgramsResult> {
+  const api = bridge()?.vst;
+  if (!api) return { ok: false, programs: [], hasPrograms: false, error: 'VST3-хостинг доступен только в Electron' };
+  try {
+    const result = await api.programs({
+      pluginPath: slot.path,
+      classId: slot.classId,
+      sampleRate,
+      state: slot.state || undefined,
+      params: slot.params,
+    });
+    return {
+      ok: result.ok,
+      programs: result.programs ?? [],
+      hasPrograms: result.hasPrograms,
+      error: result.error,
+    };
+  } catch (error) {
+    return { ok: false, programs: [], hasPrograms: false, error: String(error) };
+  }
+}
+
+/** Рендерит VSTi-инструмент из MIDI-событий в стерео-буфер. */
+export async function renderVstInstrument(
+  slot: VstSlot,
+  events: VstMidiEvent[],
+  length: number,
+  sampleRate: number,
+): Promise<{ ok: boolean; channels?: Float32Array[]; error?: string }> {
+  if (!slot.enabled) {
+    return { ok: true, channels: [new Float32Array(length), new Float32Array(length)] };
+  }
+
+  const api = bridge()?.vst;
+  if (!api) return { ok: false, error: 'VST3-хостинг доступен только в Electron' };
+
+  const request: VstInstrumentRequest = {
+    pluginPath: slot.path,
+    classId: slot.classId,
+    sampleRate,
+    length,
+    events,
+    state: slot.state || undefined,
+    params: slot.params,
+    program: slot.program || undefined,
+  };
+
+  try {
+    const result = await api.instrument(request);
+    if (!result.ok || !result.channels || result.channels.length === 0) {
+      return { ok: false, error: result.error || `Инструмент ${slot.name} не выдал аудио` };
+    }
+    return {
+      ok: true,
+      channels: result.channels.map((c) => (c instanceof Float32Array ? c : Float32Array.from(c))),
+    };
+  } catch (error) {
+    return { ok: false, error: String(error) };
+  }
 }
 
 /** Собирает все включённые VST-вставки проекта (для подтверждения перед экспортом). */

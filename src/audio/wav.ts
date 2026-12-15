@@ -5,7 +5,8 @@
 import type { Pattern, Project, Track } from '../types';
 import { scheduleStep, stepDuration, isAudible } from './schedule';
 import { ReverbEffect, DelayEffect } from './effects';
-import { processWithVst } from './vst';
+import { processWithVst, renderVstInstrument } from './vst';
+import type { VstMidiEvent } from '../types';
 
 const SAMPLE_RATE = 44100;
 
@@ -29,22 +30,88 @@ export async function renderProjectToWav(project: Project, loops = 4): Promise<U
     return encodeWav(buffer);
   }
 
-  const stems: Float32Array[][] = [];
-  const dryTracks = audible.filter((track) => !track.vst?.enabled);
+  // Категоризируем дорожки.
+  const dryTracks = audible.filter((t) => !t.vst?.enabled); // без VST — Web Audio
+  const vstEffectTracks = vstTracks.filter((t) => isVstEffectTrack(t)); // эффекты
+  const vstInstrumentTracks = vstTracks.filter((t) => isVstInstrumentTrack(t)); // VSTi
 
+  const stems: Float32Array[][] = [];
+
+  // 1. Сухие дорожки (без VST) — общий микс одного контекста.
   if (dryTracks.length > 0) {
     stems.push(await renderTracks(project, pattern, loops, dryTracks, frames));
   }
 
-  for (const track of vstTracks) {
+  // 2. VST-эффекты: отдельный стем → обработка плагином.
+  for (const track of vstEffectTracks) {
     if (!track.vst) continue;
     const stem = await renderTracks(project, pattern, loops, [track], frames);
     const processed = await processWithVst(track.vst, stem, SAMPLE_RATE, project.bpm);
     stems.push(processed.map((channel) => fitChannel(channel, frames)));
   }
 
+  // 3. VSTi-инструменты: MIDI-события → аудио через плагин.
+  for (const track of vstInstrumentTracks) {
+    if (!track.vst || !('notes' in track)) continue;
+    const events = collectMidiEvents(track, project, pattern, loops);
+    const rendered = await renderVstInstrument(track.vst, events, frames, SAMPLE_RATE);
+    if (!rendered.ok || !rendered.channels) {
+      throw new Error(rendered.error || `Не удалось отрендерить инструмент ${track.vst.name}`);
+    }
+    stems.push(rendered.channels.map((channel) => fitChannel(channel, frames)));
+  }
+
   const mixed = await mixStems(stems, project.master, frames);
   return encodeWav(mixed);
+}
+
+/** true, если дорожка несёт VST3-инструмент (VSTi). */
+function isVstInstrumentTrack(track: Track): boolean {
+  return track.vst?.kind === 'instrument';
+}
+
+/** true, если дорожка несёт VST3-эффект. */
+function isVstEffectTrack(track: Track): boolean {
+  return !!track.vst?.enabled && track.vst.kind !== 'instrument';
+}
+
+/**
+ * Собирает MIDI-события инструментальной дорожки на всю длительность рендера.
+ * Нота на шаге N длиной L занимает сэмплы от (loop*len+N)*sd .. до ((loop*len+N)+L)*sd.
+ */
+export function collectMidiEvents(
+  track: { notes: Array<{ step: number; pitch: number; length: number; velocity: number }> },
+  project: Project,
+  pattern: Pattern,
+  loops = 1,
+): VstMidiEvent[] {
+  const sd = stepDuration(project.bpm);
+  const events: VstMidiEvent[] = [];
+
+  for (let loop = 0; loop < loops; loop++) {
+    for (const note of track.notes) {
+      const start = (loop * pattern.length + note.step) * sd;
+      const end = (loop * pattern.length + note.step + note.length) * sd;
+      const channel = 0;
+      events.push({
+        type: 'noteOn',
+        // Барабаны GM: канал 10 оставляем; VSTi синтезаторы — 0. Для дорожек
+        // синтеза/сэмпла используем обычный канал.
+        note: note.pitch,
+        velocity: note.velocity,
+        channel,
+        offset: Math.round(start * SAMPLE_RATE),
+      });
+      events.push({
+        type: 'noteOff',
+        note: note.pitch,
+        channel,
+        offset: Math.round(end * SAMPLE_RATE),
+      });
+    }
+  }
+
+  return events.sort((a, b) => a.offset - b.offset);
 }
 
 /** Быстрый путь: весь микс в одном контексте, как в предыдущих версиях. */

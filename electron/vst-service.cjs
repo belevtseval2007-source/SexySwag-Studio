@@ -287,8 +287,20 @@ function readState(payload) {
   return request('state', payload, 2 * 60 * 1000);
 }
 
+function describe(payload) {
+  return request('describe', payload, 2 * 60 * 1000);
+}
+
+function readPrograms(payload) {
+  return request('programs', payload, 2 * 60 * 1000);
+}
+
 function processAudio(payload) {
   return request('process', payload, 15 * 60 * 1000);
+}
+
+function processInstrument(payload) {
+  return request('instrument', payload, 15 * 60 * 1000);
 }
 
 function dispose() {
@@ -305,9 +317,12 @@ function dispose() {
 
 module.exports = {
   scan,
+  describe,
+  readPrograms,
   readParameters,
   readState,
   processAudio,
+  processInstrument,
   dispose,
   resolveNodeExecutable,
 };

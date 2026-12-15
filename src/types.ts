@@ -52,6 +52,8 @@ export interface VstPluginInfo {
   category: string;
   subCategories: string;
   classId: string;
+  /** Предполагаемый тип по заявленным сабкатегориям ('effect' | 'instrument'). */
+  hintedKind?: 'effect' | 'instrument' | 'unknown';
 }
 
 export interface VstParameterInfo {
@@ -68,6 +70,12 @@ export interface VstScanError {
   path?: string;
   message: string;
 }
+
+export type VstMidiEvent =
+  | { type: 'noteOn'; note: number; velocity: number; channel?: number; offset: number }
+  | { type: 'noteOff'; note: number; velocity?: number; channel?: number; offset: number }
+  | { type: 'controller'; controllerNumber: number; controllerValue: number; channel?: number; offset: number }
+  | { type: 'pitchBend'; value: number; channel?: number; offset: number };
 
 export const DEFAULT_EFFECTS: TrackEffects = {
   reverb: { enabled: false, mix: 0.2 },

@@ -48,6 +48,8 @@ export class Store {
   private listeners = new Set<Listener>();
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
   private isApplyingHistory = false;
+  /** Вызывается после изменений, затрагивающих VST3 (слот/параметры/пресет/состояние). */
+  onVstChange: (() => void) | null = null;
 
   constructor() {
     this.project = loadSaved() ?? demoProject();
@@ -308,6 +310,7 @@ export class Store {
     this.snapshot();
     track.vst = vst;
     this.changed();
+    this.onVstChange?.();
   }
 
   /** Меняет один нормализованный параметр VST3 (0..1). */
@@ -317,6 +320,17 @@ export class Store {
     this.snapshot();
     track.vst.params[paramId] = Math.min(1, Math.max(0, value));
     this.changed();
+    this.onVstChange?.();
+  }
+
+  /** Выбирает пресет/программу плагина. */
+  setTrackVstProgram(id: string, program: VstSlot['program']): void {
+    const track = this.trackById(id);
+    if (!track?.vst) return;
+    this.snapshot();
+    track.vst.program = program;
+    this.changed();
+    this.onVstChange?.();
   }
 
   /** Включает или выключает VST3-вставку без удаления настроек. */
@@ -326,6 +340,7 @@ export class Store {
     this.snapshot();
     track.vst.enabled = enabled;
     this.changed();
+    this.onVstChange?.();
   }
 
   /** Сохраняет бинарное состояние плагина (Base64) в проект. */
@@ -335,6 +350,7 @@ export class Store {
     this.snapshot();
     track.vst.state = state;
     this.changed();
+    this.onVstChange?.();
   }
 
   addNote(id: string, note: Note): void {

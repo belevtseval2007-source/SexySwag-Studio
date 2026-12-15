@@ -2,8 +2,6 @@
 import { z } from 'zod';
 import { migrateProject, CURRENT_SCHEMA_VERSION } from './migrations';
 
-// --- Базовые схемы ---
-
 export const SynthParamsSchema = z.object({
   osc: z.enum(['sine', 'square', 'sawtooth', 'triangle']).default('sawtooth'),
   osc2: z.enum(['sine', 'square', 'sawtooth', 'triangle']).default('square'),
@@ -35,8 +33,6 @@ export const AutomationSchema = z.object({
   cutoff: z.array(AutomationPointSchema).optional(),
 }).default({});
 
-// --- VST3-вставка на дорожке ---
-
 export const VstSlotSchema = z.object({
   /** Путь к .vst3-бандлу (каталог или файл). */
   path: z.string().min(1),
@@ -47,13 +43,22 @@ export const VstSlotSchema = z.object({
   category: z.string().default(''),
   subCategories: z.string().default(''),
   enabled: z.boolean().default(true),
+  /**
+   * Тип плагина: 'effect' (вставка на сигнал дорожки) или 'instrument'
+   * (VSTi: дорожка играется из MIDI, без аудио-входа). Поле необязательное —
+   * определяется автоматически при загрузке, если не задано.
+   */
+  kind: z.enum(['effect', 'instrument']).optional(),
+  /** Выбранный пресет/программа плагина (IUnitInfo), если плагин их имеет. */
+  program: z.object({
+    unitId: z.number().int(),
+    programIndex: z.number().int().min(0),
+  }).nullable().default(null),
   /** Нормализованные значения параметров: ID → 0..1. */
   params: z.record(z.string(), z.number().min(0).max(1)).default({}),
   /** Сохранённое состояние плагина в Base64 (необязательно). */
   state: z.string().default(''),
 });
-
-// --- Схема эффектов ---
 
 export const TrackEffectsSchema = z.object({
   reverb: z.object({

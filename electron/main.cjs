@@ -265,6 +265,30 @@ ipcMain.handle('vst:parameters', async (_event, request) => {
   }
 });
 
+ipcMain.handle('vst:describe', async (_event, request) => {
+  try {
+    return await vstService.describe(request || {});
+  } catch (error) {
+    return { ok: false, error: String(error) };
+  }
+});
+
+ipcMain.handle('vst:programs', async (_event, request) => {
+  try {
+    return await vstService.readPrograms(request || {});
+  } catch (error) {
+    return { ok: false, programs: [], hasPrograms: false, error: String(error) };
+  }
+});
+
+ipcMain.handle('vst:instrument', async (_event, request) => {
+  try {
+    return await vstService.processInstrument(request || {});
+  } catch (error) {
+    return { ok: false, error: String(error) };
+  }
+});
+
 ipcMain.handle('vst:state', async (_event, request) => {
   try {
     return await vstService.readState(request || {});
