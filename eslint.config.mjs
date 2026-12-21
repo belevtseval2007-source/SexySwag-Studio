@@ -8,6 +8,8 @@ export default tseslint.config(
       "node_modules/**",
       "dist/**",
       "release/**",
+      "SexyGr/**",
+      "build/**",
       ".gigatool/**",
       ".vite/**",
       "src/**/*.js",

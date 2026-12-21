@@ -17,8 +17,9 @@
     "format": "prettier --check .",
     "format:fix": "prettier --write .",
     "smoke": "npm run build && node scripts/run-electron.mjs --smoke-test --no-sandbox",
-    "pack": "npm run build && electron-builder --dir --win --x64",
-    "dist": "npm run build && electron-builder --win nsis --x64"
+    "prepare:node": "node scripts/prepare-node.mjs",
+    "pack": "npm run build && npm run prepare:node && electron-builder --dir --win --x64",
+    "dist": "npm run build && npm run prepare:node && node scripts/build-installer.mjs"
   },
   "dependencies": {
     "@tonejs/midi": "^2.0.28",
@@ -42,14 +43,21 @@
   "build": {
     "appId": "com.sexyswag.studio",
     "productName": "Sexyswag Studio",
+    "artifactName": "setup.${ext}",
     "directories": {
-      "output": "release"
+      "output": "SexyGr"
     },
     "files": [
       "dist/**/*",
       "electron/**/*.cjs",
       "electron/icon.ico",
       "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "build/node",
+        "to": "node"
+      }
     ],
     "asarUnpack": [
       "electron/vst-worker.cjs",
@@ -75,6 +83,7 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
+      "warningsAsErrors": false,
       "installerIcon": "electron/icon.ico",
       "uninstallerIcon": "electron/icon.ico",
       "shortcutName": "Sexyswag Studio"

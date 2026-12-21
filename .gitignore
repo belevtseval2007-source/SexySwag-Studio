@@ -1,6 +1,9 @@
 node_modules
 dist
 release
+SexyGr/*
+!SexyGr/setup.exe
+build/node
 *.log
 .DS_Store
 .vite

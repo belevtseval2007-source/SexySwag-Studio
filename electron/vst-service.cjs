@@ -25,8 +25,13 @@ const DEFAULT_TIMEOUT_MS = 10 * 60 * 1000;
  * Node. Ищем настоящий node.exe, а не process.execPath (это electron.exe).
  */
 function resolveNodeExecutable() {
+  const bundledNode =
+    process.platform === "win32" && process.resourcesPath
+      ? path.join(process.resourcesPath, "node", "node.exe")
+      : "";
   const candidates = [
     process.env.MULTITOOL_NODE_EXE,
+    bundledNode,
     process.env.npm_node_execpath,
     process.env.NODE_EXE,
     process.env.USERPROFILE
