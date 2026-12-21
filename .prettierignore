@@ -2,6 +2,8 @@ node_modules
 dist
 release
 SexyGr
+OGRAN.md
+ogran.md
 build/node
 .gigatool
 .vite
