@@ -1,8 +1,7 @@
 node_modules
 dist
 release
-SexyGr/*
-!SexyGr/setup.exe
+SexyGr/
 build/node
 *.log
 .DS_Store

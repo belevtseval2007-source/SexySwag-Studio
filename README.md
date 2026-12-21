@@ -51,7 +51,7 @@
 - Для VST3 нужен обычный `node.exe` 22: нативный хост `nvst3-host` запускается отдельным процессом, потому что не загружается внутри Electron. В режиме разработки `start.bat` и `npm start` находят Node автоматически; в установленной версии используется встроенный `resources\node\node.exe`.
 
 ### Быстрый старт
-Установка без сборки: [скачайте setup.exe](https://github.com/belevtseval2007-source/SexySwag-Studio/releases/latest/download/setup.exe) (или запустите `SexyGr\setup.exe` из репозитория) — установщик сам поставит приложение со всеми компонентами и создаст ярлыки.
+Установка без сборки: [скачайте setup.exe](https://github.com/belevtseval2007-source/SexySwag-Studio/releases/latest/download/setup.exe) — установщик сам поставит приложение со всеми компонентами и создаст ярлыки.
 
 В папке проекта для разработки достаточно двойного клика по одному из файлов:
 
@@ -260,7 +260,7 @@ eslint.config.mjs       — flat-конфиг ESLint: JS/TS, глобалы бр
 .prettierrc             — правила форматирования Prettier
 .prettierignore         — исключения Prettier (сборка, lock-файл, бинарники, документация)
 package.json            — скрипты dev/build/start/typecheck/lint/format/smoke/prepare:node/pack/dist, конфигурация electron-builder (build) и зависимости
-SexyGr/                 — setup.exe (готовый установщик, хранится в git) и win-unpacked/ (результат pack, не хранится)
+SexyGr/                 — результат сборки: setup.exe (установщик для GitHub Releases) и win-unpacked/ (результат pack); в git не хранится
 build/node/             — кэш Node.js 22 для установщика (скачивается prepare:node, не хранится в git)
 start.bat               — запуск собранного приложения двойным кликом
 dev.bat                 — запуск режима разработки двойным кликом

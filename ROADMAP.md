@@ -32,7 +32,7 @@
 - [x] **Вложенные группы**: группа может направлять выход в другую группу (`group.parentId`), защита от циклов, рекурсивный live-граф и рендер WAV, выбор родителя в стрипе группы.
 - [x] **Миграция схемы v6 → v7**: у групп появляется поле `parentId`.
 - [x] **Линтер и форматтер**: ESLint 10 (flat-конфиг) + Prettier 3 для единого стиля кода; скрипты `lint`, `lint:fix`, `format`, `format:fix`, проверка в CI.
-- [x] **Сборка дистрибутива (electron-builder)**: автономный NSIS-установщик Windows x64 `SexyGr/setup.exe` (хранится в git) с ярлыками на рабочем столе и в меню «Пуск» и встроенным Node.js 22 (`resources/node`) для VST3; `npm run pack` — unpacked-сборка в `SexyGr/win-unpacked`. `asarUnpack` для `nvst3-host`, `node-gyp-build`, `vst-worker.cjs` и `vst-host.cjs`; путь к worker выбирается из `app.asar.unpacked`.
+- [x] **Сборка дистрибутива (electron-builder)**: автономный NSIS-установщик Windows x64 `SexyGr/setup.exe` (прикрепляется к GitHub Releases; в git не хранится) с ярлыками на рабочем столе и в меню «Пуск» и встроенным Node.js 22 (`resources/node`) для VST3; `npm run pack` — unpacked-сборка в `SexyGr/win-unpacked`. `asarUnpack` для `nvst3-host`, `node-gyp-build`, `vst-worker.cjs` и `vst-host.cjs`; путь к worker выбирается из `app.asar.unpacked`.
 
 ---
 
