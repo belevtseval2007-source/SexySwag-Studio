@@ -9,6 +9,12 @@
 
 **Стек:** Electron 30, TypeScript 5.4 (strict), Vite 5, Zod, fflate, @tonejs/midi, split.js, nvst3-host. Для разработки — ESLint 10 и Prettier 3.
 
+## Скачать для Windows
+
+**[Скачать установщик Sexyswag Studio (setup.exe)](https://github.com/belevtseval2007-source/SexySwag-Studio/releases/latest/download/setup.exe)** — Windows x64, ~106 МБ.
+
+Установщик автономный: клонировать репозиторий и отдельно ставить Node.js или npm не нужно — всё необходимое уже внутри. Запустите `setup.exe` и следуйте подсказкам установщика; после установки появятся ярлыки на рабочем столе и в меню «Пуск». Код не подписан, поэтому SmartScreen может показать предупреждение. Все версии — в разделе [Releases](https://github.com/belevtseval2007-source/SexySwag-Studio/releases).
+
 ## Возможности
 
 ### Секвенсор и аранжировка
@@ -45,7 +51,7 @@
 - Для VST3 нужен обычный `node.exe` 22: нативный хост `nvst3-host` запускается отдельным процессом, потому что не загружается внутри Electron. В режиме разработки `start.bat` и `npm start` находят Node автоматически; в установленной версии используется встроенный `resources\node\node.exe`.
 
 ### Быстрый старт
-Установка без сборки: запустите `SexyGr\setup.exe` — установщик сам поставит приложение со всеми компонентами и создаст ярлыки.
+Установка без сборки: [скачайте setup.exe](https://github.com/belevtseval2007-source/SexySwag-Studio/releases/latest/download/setup.exe) (или запустите `SexyGr\setup.exe` из репозитория) — установщик сам поставит приложение со всеми компонентами и создаст ярлыки.
 
 В папке проекта для разработки достаточно двойного клика по одному из файлов:
 
