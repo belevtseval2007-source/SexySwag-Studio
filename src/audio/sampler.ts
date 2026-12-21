@@ -9,9 +9,13 @@ const base64Cache = new Map<string, string>();
  * Загружает base64 в AudioBuffer и кеширует его.
  * Если сэмпл уже загружен, возвращает его из кеша.
  */
-export async function loadSample(ctx: BaseAudioContext, sampleId: string, base64: string): Promise<AudioBuffer | null> {
+export async function loadSample(
+  ctx: BaseAudioContext,
+  sampleId: string,
+  base64: string
+): Promise<AudioBuffer | null> {
   if (bufferCache.has(sampleId)) return bufferCache.get(sampleId)!;
-  
+
   try {
     // Сохраняем исходную строку для будущего сохранения проекта
     base64Cache.set(sampleId, base64);
@@ -23,13 +27,13 @@ export async function loadSample(ctx: BaseAudioContext, sampleId: string, base64
     for (let i = 0; i < len; i++) {
       bytes[i] = binary.charCodeAt(i);
     }
-    
+
     // Декодируем аудио
     const buffer = await ctx.decodeAudioData(bytes.buffer);
     bufferCache.set(sampleId, buffer);
     return buffer;
   } catch (error) {
-    console.error('Ошибка загрузки сэмпла:', error);
+    console.error("Ошибка загрузки сэмпла:", error);
     return null;
   }
 }
@@ -57,11 +61,11 @@ export function playSample(
   time: number,
   pitch: number,
   velocity: number,
-  onDone: () => void,
+  onDone: () => void
 ): void {
   const source = ctx.createBufferSource();
   source.buffer = buffer;
-  
+
   // Расчёт скорости: нота 60 (C4) играет с оригинальной скоростью.
   // Каждые 12 полутонов — удвоение или деление скорости в 2 раза.
   const playbackRate = Math.pow(2, (pitch - 60) / 12);
@@ -69,15 +73,15 @@ export function playSample(
 
   const gain = ctx.createGain();
   gain.gain.value = velocity;
-  
+
   source.connect(gain);
   gain.connect(dest);
-  
+
   source.onended = () => {
     source.disconnect();
     gain.disconnect();
     onDone();
   };
-  
+
   source.start(time);
 }

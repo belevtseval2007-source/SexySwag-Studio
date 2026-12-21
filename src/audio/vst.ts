@@ -1,19 +1,15 @@
 // Клиент VST3: renderer общается с нативным хостом только через preload/IPC.
-import { bridge } from '../bridge';
-import type {
-  VstDescribeResult,
-  VstInstrumentRequest,
-  VstProgramsResult,
-} from '../bridge';
+import { bridge } from "../bridge";
+import type { VstDescribeResult, VstInstrumentRequest, VstProgramsResult } from "../bridge";
 import type {
   VstParameterInfo,
   VstPluginInfo,
   VstScanError,
   VstSlot,
   VstMidiEvent,
-} from '../types';
+} from "../types";
 
-export type { VstProgram } from '../bridge';
+export type { VstProgram } from "../bridge";
 
 export interface VstScanOutcome {
   ok: boolean;
@@ -35,7 +31,7 @@ export async function scanVstPlugins(extraDirs: string[] = []): Promise<VstScanO
       ok: false,
       plugins: [],
       errors: [],
-      error: 'VST3-хостинг доступен только в Electron',
+      error: "VST3-хостинг доступен только в Electron",
     };
   }
   try {
@@ -56,16 +52,19 @@ export async function chooseVstDirectory(): Promise<string | null> {
   if (!api) return null;
   try {
     const result = await api.chooseDirectory();
-    return result.canceled ? null : result.path ?? null;
+    return result.canceled ? null : (result.path ?? null);
   } catch {
     return null;
   }
 }
 
-export async function loadVstParameters(slot: VstSlot, sampleRate = 44100): Promise<VstParametersOutcome> {
+export async function loadVstParameters(
+  slot: VstSlot,
+  sampleRate = 44100
+): Promise<VstParametersOutcome> {
   const api = bridge()?.vst;
   if (!api) {
-    return { ok: false, parameters: [], error: 'VST3-хостинг доступен только в Electron' };
+    return { ok: false, parameters: [], error: "VST3-хостинг доступен только в Electron" };
   }
   try {
     const result = await api.parameters({
@@ -94,7 +93,7 @@ export interface VstStateOutcome {
 export async function captureVstState(slot: VstSlot, sampleRate = 44100): Promise<VstStateOutcome> {
   const api = bridge()?.vst;
   if (!api) {
-    return { ok: false, error: 'VST3-хостинг доступен только в Electron' };
+    return { ok: false, error: "VST3-хостинг доступен только в Electron" };
   }
   try {
     const result = await api.state({
@@ -114,13 +113,13 @@ export async function processWithVst(
   slot: VstSlot,
   channels: Float32Array[],
   sampleRate: number,
-  bpm: number,
+  bpm: number
 ): Promise<Float32Array[]> {
   if (!slot.enabled) return channels;
 
   const api = bridge()?.vst;
   if (!api) {
-    throw new Error('VST3-хостинг доступен только в Electron');
+    throw new Error("VST3-хостинг доступен только в Electron");
   }
 
   const result = await api.process({
@@ -139,13 +138,16 @@ export async function processWithVst(
   }
 
   return result.channels.map((channel) =>
-    channel instanceof Float32Array ? channel : Float32Array.from(channel),
+    channel instanceof Float32Array ? channel : Float32Array.from(channel)
   );
 }
 
-export async function describeVstPlugin(slot: VstSlot, sampleRate = 44100): Promise<VstDescribeResult> {
+export async function describeVstPlugin(
+  slot: VstSlot,
+  sampleRate = 44100
+): Promise<VstDescribeResult> {
   const api = bridge()?.vst;
-  if (!api) return { ok: false, error: 'VST3-хостинг доступен только в Electron' };
+  if (!api) return { ok: false, error: "VST3-хостинг доступен только в Electron" };
   try {
     return await api.describe({
       pluginPath: slot.path,
@@ -157,9 +159,18 @@ export async function describeVstPlugin(slot: VstSlot, sampleRate = 44100): Prom
   }
 }
 
-export async function loadVstPrograms(slot: VstSlot, sampleRate = 44100): Promise<VstProgramsResult> {
+export async function loadVstPrograms(
+  slot: VstSlot,
+  sampleRate = 44100
+): Promise<VstProgramsResult> {
   const api = bridge()?.vst;
-  if (!api) return { ok: false, programs: [], hasPrograms: false, error: 'VST3-хостинг доступен только в Electron' };
+  if (!api)
+    return {
+      ok: false,
+      programs: [],
+      hasPrograms: false,
+      error: "VST3-хостинг доступен только в Electron",
+    };
   try {
     const result = await api.programs({
       pluginPath: slot.path,
@@ -184,14 +195,14 @@ export async function renderVstInstrument(
   slot: VstSlot,
   events: VstMidiEvent[],
   length: number,
-  sampleRate: number,
+  sampleRate: number
 ): Promise<{ ok: boolean; channels?: Float32Array[]; error?: string }> {
   if (!slot.enabled) {
     return { ok: true, channels: [new Float32Array(length), new Float32Array(length)] };
   }
 
   const api = bridge()?.vst;
-  if (!api) return { ok: false, error: 'VST3-хостинг доступен только в Electron' };
+  if (!api) return { ok: false, error: "VST3-хостинг доступен только в Electron" };
 
   const request: VstInstrumentRequest = {
     pluginPath: slot.path,

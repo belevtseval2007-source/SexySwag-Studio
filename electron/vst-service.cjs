@@ -1,13 +1,13 @@
 // Менеджер дочернего Node-процесса с VST3-хостом.
-const { fork, execFileSync } = require('node:child_process');
-const fs = require('node:fs');
-const path = require('node:path');
+const { fork, execFileSync } = require("node:child_process");
+const fs = require("node:fs");
+const path = require("node:path");
 
 let child = null;
 let nextId = 1;
 const pending = new Map();
 
-const WORKER_PATH = path.join(__dirname, 'vst-worker.cjs');
+const WORKER_PATH = path.join(__dirname, "vst-worker.cjs");
 const DEFAULT_TIMEOUT_MS = 10 * 60 * 1000;
 
 /**
@@ -20,9 +20,9 @@ function resolveNodeExecutable() {
     process.env.npm_node_execpath,
     process.env.NODE_EXE,
     process.env.USERPROFILE
-      ? path.join(process.env.USERPROFILE, 'nodejs', 'node-v22.14.0-win-x64', 'node.exe')
-      : '',
-    process.env.ProgramFiles ? path.join(process.env.ProgramFiles, 'nodejs', 'node.exe') : '',
+      ? path.join(process.env.USERPROFILE, "nodejs", "node-v22.14.0-win-x64", "node.exe")
+      : "",
+    process.env.ProgramFiles ? path.join(process.env.ProgramFiles, "nodejs", "node.exe") : "",
   ];
 
   for (const candidate of candidates) {
@@ -35,13 +35,16 @@ function resolveNodeExecutable() {
   }
 
   try {
-    const command = process.platform === 'win32' ? 'where.exe' : 'which';
-    const output = execFileSync(command, ['node'], {
-      encoding: 'utf8',
+    const command = process.platform === "win32" ? "where.exe" : "which";
+    const output = execFileSync(command, ["node"], {
+      encoding: "utf8",
       windowsHide: true,
-      stdio: ['ignore', 'pipe', 'ignore'],
+      stdio: ["ignore", "pipe", "ignore"],
     });
-    const first = output.split(/\r?\n/).map((line) => line.trim()).find(Boolean);
+    const first = output
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find(Boolean);
     if (first && fs.existsSync(first)) return first;
   } catch {
     // Node не найден в PATH.
@@ -77,8 +80,8 @@ function ensureChild() {
   const nodeExecutable = resolveNodeExecutable();
   if (!nodeExecutable) {
     throw new Error(
-      'Не найден Node.js для VST3-хоста. Запустите приложение через start.bat ' +
-      'или установите Node.js 22 и добавьте его в PATH.',
+      "Не найден Node.js для VST3-хоста. Запустите приложение через start.bat " +
+        "или установите Node.js 22 и добавьте его в PATH."
     );
   }
 
@@ -88,37 +91,37 @@ function ensureChild() {
   const current = fork(WORKER_PATH, [], {
     execPath: nodeExecutable,
     env,
-    serialization: 'advanced',
+    serialization: "advanced",
     windowsHide: true,
-    stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+    stdio: ["ignore", "pipe", "pipe", "ipc"],
   });
   child = current;
 
-  current.stdout?.on('data', (data) => {
+  current.stdout?.on("data", (data) => {
     const text = String(data).trim();
     if (text) console.log(`[vst] ${text}`);
   });
-  current.stderr?.on('data', (data) => {
+  current.stderr?.on("data", (data) => {
     const text = String(data).trim();
     if (text) console.error(`[vst] ${text}`);
   });
 
-  current.on('message', (message) => {
-    if (!message || typeof message !== 'object') return;
+  current.on("message", (message) => {
+    if (!message || typeof message !== "object") return;
     const entry = pending.get(message.id);
     if (!entry) return;
     pending.delete(message.id);
     clearTimeout(entry.timer);
     if (message.ok) entry.resolve(message.result);
-    else entry.reject(new Error(message.error || 'Ошибка VST3-хоста'));
+    else entry.reject(new Error(message.error || "Ошибка VST3-хоста"));
   });
 
-  current.on('error', (error) => {
+  current.on("error", (error) => {
     if (child === current) child = null;
     rejectPending(new Error(`VST3-хост не запустился: ${error.message || error}`), current);
   });
 
-  current.on('exit', (code, signal) => {
+  current.on("exit", (code, signal) => {
     const reason = signal ? `signal ${signal}` : `code ${code}`;
     if (child === current) child = null;
     rejectPending(new Error(`VST3-хост завершился (${reason}). Проверьте плагин.`), current);
@@ -142,7 +145,7 @@ function request(action, payload, timeoutMs = DEFAULT_TIMEOUT_MS) {
       pending.delete(id);
       reject(new Error(`VST3-хост не ответил за ${Math.round(timeoutMs / 1000)} с`));
       // Зависший плагин может держать нативный вызов — перезапускаем worker.
-      killChild('VST3-хост остановлен по таймауту');
+      killChild("VST3-хост остановлен по таймауту");
     }, timeoutMs);
 
     pending.set(id, { resolve, reject, timer, worker });
@@ -169,24 +172,25 @@ function request(action, payload, timeoutMs = DEFAULT_TIMEOUT_MS) {
 function defaultVst3Roots() {
   const roots = [];
 
-  if (process.platform === 'win32') {
-    const programFiles = process.env.ProgramFiles || 'C:\\Program Files';
-    const programFilesX86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
-    const common = process.env.CommonProgramFiles || path.join(programFiles, 'Common Files');
+  if (process.platform === "win32") {
+    const programFiles = process.env.ProgramFiles || "C:\\Program Files";
+    const programFilesX86 = process.env["ProgramFiles(x86)"] || "C:\\Program Files (x86)";
+    const common = process.env.CommonProgramFiles || path.join(programFiles, "Common Files");
     roots.push(
-      path.join(common, 'VST3'),
-      path.join(programFiles, 'VST3'),
-      path.join(programFilesX86, 'Common Files', 'VST3'),
+      path.join(common, "VST3"),
+      path.join(programFiles, "VST3"),
+      path.join(programFilesX86, "Common Files", "VST3")
     );
     if (process.env.LOCALAPPDATA) {
-      roots.push(path.join(process.env.LOCALAPPDATA, 'Programs', 'Common', 'VST3'));
+      roots.push(path.join(process.env.LOCALAPPDATA, "Programs", "Common", "VST3"));
     }
-  } else if (process.platform === 'darwin') {
-    roots.push('/Library/Audio/Plug-Ins/VST3');
-    if (process.env.HOME) roots.push(path.join(process.env.HOME, 'Library', 'Audio', 'Plug-Ins', 'VST3'));
+  } else if (process.platform === "darwin") {
+    roots.push("/Library/Audio/Plug-Ins/VST3");
+    if (process.env.HOME)
+      roots.push(path.join(process.env.HOME, "Library", "Audio", "Plug-Ins", "VST3"));
   } else {
-    roots.push('/usr/lib/vst3', '/usr/local/lib/vst3');
-    if (process.env.HOME) roots.push(path.join(process.env.HOME, '.vst3'));
+    roots.push("/usr/lib/vst3", "/usr/local/lib/vst3");
+    if (process.env.HOME) roots.push(path.join(process.env.HOME, ".vst3"));
   }
 
   return roots;
@@ -219,7 +223,7 @@ function collectModules(roots) {
 
     for (const entry of entries) {
       const full = path.join(dir, entry.name);
-      if (entry.name.toLowerCase().endsWith('.vst3')) {
+      if (entry.name.toLowerCase().endsWith(".vst3")) {
         const moduleKey = full.toLowerCase();
         if (!seenModules.has(moduleKey)) {
           seenModules.add(moduleKey);
@@ -234,7 +238,7 @@ function collectModules(roots) {
   for (const root of roots) {
     if (!root) continue;
     if (!fs.existsSync(root)) continue;
-    if (root.toLowerCase().endsWith('.vst3')) {
+    if (root.toLowerCase().endsWith(".vst3")) {
       const moduleKey = root.toLowerCase();
       if (!seenModules.has(moduleKey)) {
         seenModules.add(moduleKey);
@@ -249,7 +253,9 @@ function collectModules(roots) {
 }
 
 async function scan(extraDirs = []) {
-  const userDirs = (Array.isArray(extraDirs) ? extraDirs : []).filter((dir) => typeof dir === 'string' && dir.trim());
+  const userDirs = (Array.isArray(extraDirs) ? extraDirs : []).filter(
+    (dir) => typeof dir === "string" && dir.trim()
+  );
   const roots = [...defaultVst3Roots(), ...userDirs];
   const { modules, errors } = collectModules(roots);
   const plugins = [];
@@ -259,7 +265,7 @@ async function scan(extraDirs = []) {
     try {
       // Каждый модуль инспектируется отдельно: битый плагин убьёт worker,
       // но не сорвёт скан остальных.
-      const infos = await request('inspect', { path: modulePath }, 60 * 1000);
+      const infos = await request("inspect", { path: modulePath }, 60 * 1000);
       for (const info of Array.isArray(infos) ? infos : []) {
         const key = `${String(info.path).toLowerCase()}|${String(info.classId).toLowerCase()}`;
         if (seen.has(key)) continue;
@@ -272,42 +278,42 @@ async function scan(extraDirs = []) {
   }
 
   plugins.sort((a, b) => {
-    const byName = a.name.localeCompare(b.name, 'ru');
-    return byName !== 0 ? byName : a.vendor.localeCompare(b.vendor, 'ru');
+    const byName = a.name.localeCompare(b.name, "ru");
+    return byName !== 0 ? byName : a.vendor.localeCompare(b.vendor, "ru");
   });
 
   return { ok: true, plugins, errors };
 }
 
 function readParameters(payload) {
-  return request('parameters', payload, 2 * 60 * 1000);
+  return request("parameters", payload, 2 * 60 * 1000);
 }
 
 function readState(payload) {
-  return request('state', payload, 2 * 60 * 1000);
+  return request("state", payload, 2 * 60 * 1000);
 }
 
 function describe(payload) {
-  return request('describe', payload, 2 * 60 * 1000);
+  return request("describe", payload, 2 * 60 * 1000);
 }
 
 function readPrograms(payload) {
-  return request('programs', payload, 2 * 60 * 1000);
+  return request("programs", payload, 2 * 60 * 1000);
 }
 
 function processAudio(payload) {
-  return request('process', payload, 15 * 60 * 1000);
+  return request("process", payload, 15 * 60 * 1000);
 }
 
 function processInstrument(payload) {
-  return request('instrument', payload, 15 * 60 * 1000);
+  return request("instrument", payload, 15 * 60 * 1000);
 }
 
 function dispose() {
   if (!child) return;
   const current = child;
   child = null;
-  rejectPending(new Error('VST3-хост остановлен'));
+  rejectPending(new Error("VST3-хост остановлен"));
   try {
     current.kill();
   } catch {

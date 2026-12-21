@@ -1,5 +1,5 @@
 // Типы для моста Electron, который preload.cjs кладёт в window.studio.
-import type { VstParameterInfo, VstPluginInfo, VstScanError } from './types';
+import type { VstParameterInfo, VstPluginInfo, VstScanError } from "./types";
 
 export interface SaveResult {
   saved: boolean;
@@ -27,7 +27,8 @@ export interface MidiImportResult {
   error?: string;
 }
 
-export type MenuCommand = 'new' | 'open' | 'save' | 'saveAs' | 'export' | 'togglePlay' | 'exportMidi' | 'importMidi';
+export type MenuCommand =
+  "new" | "open" | "save" | "saveAs" | "export" | "togglePlay" | "exportMidi" | "importMidi";
 
 export interface VstScanResult {
   ok: boolean;
@@ -85,14 +86,20 @@ export interface VstInstrumentRequest extends VstParametersRequest {
 }
 
 export type VstMidiEvent =
-  | { type: 'noteOn'; note: number; velocity: number; channel?: number; offset: number }
-  | { type: 'noteOff'; note: number; velocity?: number; channel?: number; offset: number }
-  | { type: 'controller'; controllerNumber: number; controllerValue: number; channel?: number; offset: number }
-  | { type: 'pitchBend'; value: number; channel?: number; offset: number };
+  | { type: "noteOn"; note: number; velocity: number; channel?: number; offset: number }
+  | { type: "noteOff"; note: number; velocity?: number; channel?: number; offset: number }
+  | {
+      type: "controller";
+      controllerNumber: number;
+      controllerValue: number;
+      channel?: number;
+      offset: number;
+    }
+  | { type: "pitchBend"; value: number; channel?: number; offset: number };
 
 export interface VstDescribeResult {
   ok: boolean;
-  kind?: 'effect' | 'instrument';
+  kind?: "effect" | "instrument";
   name?: string;
   vendor?: string;
   version?: string;

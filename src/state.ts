@@ -22,22 +22,22 @@ import {
   type Track,
   type TrackEffects,
   type VstSlot,
-} from './types';
-import { parseProject } from './schemas';
-import { history } from './history';
-import { packProjectToZip } from './zip';
-import { getSampleBase64} from './audio/sampler';
+} from "./types";
+import { parseProject } from "./schemas";
+import { history } from "./history";
+import { packProjectToZip } from "./zip";
+import { getSampleBase64 } from "./audio/sampler";
 
-const STORAGE_KEY = 'sexyswag:autosave';
+const STORAGE_KEY = "sexyswag:autosave";
 
 type Listener = () => void;
 
 export function isInstrument(track: Track | null | undefined): track is InstrumentTrack {
-  return !!track && track.kind === 'instrument';
+  return !!track && track.kind === "instrument";
 }
 
 export function isSampler(track: Track | null | undefined): track is SamplerTrack {
-  return !!track && track.kind === 'sampler';
+  return !!track && track.kind === "sampler";
 }
 
 export class Store {
@@ -53,11 +53,14 @@ export class Store {
 
   constructor() {
     this.project = loadSaved() ?? demoProject();
-    this.selectedTrackId = this.activePattern.tracks[0]?.id ?? '';
+    this.selectedTrackId = this.activePattern.tracks[0]?.id ?? "";
   }
 
   get activePattern(): Pattern {
-    return this.project.patterns.find((p) => p.id === this.project.activePatternId) || this.project.patterns[0]!;
+    return (
+      this.project.patterns.find((p) => p.id === this.project.activePatternId) ||
+      this.project.patterns[0]!
+    );
   }
 
   get tracks(): Track[] {
@@ -78,9 +81,11 @@ export class Store {
     if (this.saveTimer) clearTimeout(this.saveTimer);
     this.saveTimer = setTimeout(() => {
       try {
-        const projectCopy = { ...this.project, samples: {} }; 
+        const projectCopy = { ...this.project, samples: {} };
         localStorage.setItem(STORAGE_KEY, JSON.stringify(projectCopy));
-      } catch {}
+      } catch {
+        // localStorage может быть недоступен или переполнен — не прерываем работу
+      }
     }, 600);
   }
 
@@ -96,7 +101,7 @@ export class Store {
     const prev = history.undo(this.project);
     if (prev) {
       this.project = prev;
-      this.selectedTrackId = this.activePattern.tracks[0]?.id ?? '';
+      this.selectedTrackId = this.activePattern.tracks[0]?.id ?? "";
       this.changed();
     }
     history.setEnabled(true);
@@ -109,7 +114,7 @@ export class Store {
     const next = history.redo(this.project);
     if (next) {
       this.project = next;
-      this.selectedTrackId = this.activePattern.tracks[0]?.id ?? '';
+      this.selectedTrackId = this.activePattern.tracks[0]?.id ?? "";
       this.changed();
     }
     history.setEnabled(true);
@@ -131,7 +136,7 @@ export class Store {
 
   replaceProject(project: Project): void {
     this.project = project;
-    this.selectedTrackId = this.activePattern.tracks[0]?.id ?? '';
+    this.selectedTrackId = this.activePattern.tracks[0]?.id ?? "";
     history.clear();
     this.changed();
   }
@@ -148,7 +153,7 @@ export class Store {
     const old = this.length;
     this.activePattern.length = length;
     for (const track of this.tracks) {
-      if (track.kind === 'drum') {
+      if (track.kind === "drum") {
         const steps = new Array<boolean>(length).fill(false);
         for (let i = 0; i < Math.min(old, length); i++) steps[i] = track.steps[i] ?? false;
         track.steps = steps;
@@ -213,7 +218,7 @@ export class Store {
   }
 
   private countInstruments(): number {
-    return this.tracks.filter((track) => track.kind === 'instrument').length;
+    return this.tracks.filter((track) => track.kind === "instrument").length;
   }
 
   removeTrack(id: string): void {
@@ -221,7 +226,7 @@ export class Store {
     if (index === -1 || this.tracks.length <= 1) return;
     this.snapshot();
     this.tracks.splice(index, 1);
-    if (this.selectedTrackId === id) this.selectedTrackId = this.tracks[0]?.id ?? '';
+    if (this.selectedTrackId === id) this.selectedTrackId = this.tracks[0]?.id ?? "";
     this.changed();
   }
 
@@ -267,12 +272,12 @@ export class Store {
 
   setDrumVoice(id: string, voice: DrumVoice): void {
     const track = this.trackById(id);
-    if (track && track.kind === 'drum') this.updateTrack(id, { voice } as Partial<Track>);
+    if (track && track.kind === "drum") this.updateTrack(id, { voice } as Partial<Track>);
   }
 
   toggleStep(id: string, step: number): void {
     const track = this.trackById(id);
-    if (!track || track.kind !== 'drum') return;
+    if (!track || track.kind !== "drum") return;
     this.snapshot();
     track.steps[step] = !track.steps[step];
     this.changed();
@@ -280,7 +285,7 @@ export class Store {
 
   clearTrackSteps(id: string): void {
     const track = this.trackById(id) as DrumTrack | undefined;
-    if (track && track.kind === 'drum') {
+    if (track && track.kind === "drum") {
       this.snapshot();
       track.steps = new Array(this.length).fill(false);
       this.changed();
@@ -289,7 +294,7 @@ export class Store {
 
   updateSynth(id: string, patch: Partial<SynthParams>): void {
     const track = this.trackById(id);
-    if (!track || track.kind !== 'instrument') return;
+    if (!track || track.kind !== "instrument") return;
     this.snapshot();
     track.params = { ...track.params, ...patch };
     this.changed();
@@ -324,7 +329,7 @@ export class Store {
   }
 
   /** Выбирает пресет/программу плагина. */
-  setTrackVstProgram(id: string, program: VstSlot['program']): void {
+  setTrackVstProgram(id: string, program: VstSlot["program"]): void {
     const track = this.trackById(id);
     if (!track?.vst) return;
     this.snapshot();
@@ -355,7 +360,7 @@ export class Store {
 
   addNote(id: string, note: Note): void {
     const track = this.trackById(id);
-    if (!track || track.kind === 'drum') return;
+    if (!track || track.kind === "drum") return;
     this.snapshot();
     track.notes.push(note);
     this.changed();
@@ -363,7 +368,7 @@ export class Store {
 
   updateNote(id: string, index: number, patch: Partial<Note>): void {
     const track = this.trackById(id);
-    if (!track || track.kind === 'drum' || !track.notes[index]) return;
+    if (!track || track.kind === "drum" || !track.notes[index]) return;
     this.snapshot();
     Object.assign(track.notes[index], patch);
     this.changed();
@@ -371,7 +376,7 @@ export class Store {
 
   removeNote(id: string, index: number): void {
     const track = this.trackById(id);
-    if (!track || track.kind === 'drum') return;
+    if (!track || track.kind === "drum") return;
     this.snapshot();
     track.notes.splice(index, 1);
     this.changed();
@@ -379,7 +384,7 @@ export class Store {
 
   clearNotes(id: string): void {
     const track = this.trackById(id);
-    if (track && track.kind !== 'drum') {
+    if (track && track.kind !== "drum") {
       this.snapshot();
       track.notes = [];
       this.changed();
@@ -400,7 +405,7 @@ export class Store {
     const samplesData: Record<string, string> = {};
     for (const pattern of this.project.patterns) {
       for (const track of pattern.tracks) {
-        if (track.kind === 'sampler' && track.sampleId) {
+        if (track.kind === "sampler" && track.sampleId) {
           const b64 = getSampleBase64(track.sampleId);
           if (b64) samplesData[track.sampleId] = b64;
         }
@@ -409,7 +414,7 @@ export class Store {
 
     const projectToSave = {
       ...this.project,
-      samples: samplesData
+      samples: samplesData,
     };
 
     const json = JSON.stringify(projectToSave);
@@ -421,7 +426,7 @@ export class Store {
   switchPattern(patternId: string): void {
     if (this.project.patterns.some((p) => p.id === patternId)) {
       this.project.activePatternId = patternId;
-      this.selectedTrackId = this.activePattern.tracks[0]?.id ?? '';
+      this.selectedTrackId = this.activePattern.tracks[0]?.id ?? "";
       this.changed();
     }
   }
@@ -433,7 +438,7 @@ export class Store {
       id: newId,
       name: `Паттерн ${this.project.patterns.length + 1}`,
       length: 16,
-      tracks: [makeDrumTrack('Кик', 'kick', 16, TRACK_COLORS[0] as string)]
+      tracks: [makeDrumTrack("Кик", "kick", 16, TRACK_COLORS[0] as string)],
     });
     this.switchPattern(newId);
   }
@@ -449,7 +454,7 @@ export class Store {
     }
     if (this.project.activePatternId === patternId) {
       this.project.activePatternId = this.project.patterns[0]!.id;
-      this.selectedTrackId = this.activePattern.tracks[0]?.id ?? '';
+      this.selectedTrackId = this.activePattern.tracks[0]?.id ?? "";
     }
     this.changed();
   }
@@ -469,7 +474,7 @@ export class Store {
     this.project.scenes.push({
       id: newId,
       name: `Сцена ${this.project.scenes.length + 1}`,
-      sequence: [this.project.activePatternId]
+      sequence: [this.project.activePatternId],
     });
     this.switchScene(newId);
   }
@@ -497,7 +502,7 @@ export class Store {
   removeAutomationPoint(trackId: string, param: AutomationParam, step: number): void {
     const track = this.trackById(trackId);
     if (!track || !track.automation[param]) return;
-    if (!track.automation[param]!.some(p => p.step === step)) return;
+    if (!track.automation[param]!.some((p) => p.step === step)) return;
     this.snapshot();
     track.automation[param] = track.automation[param]!.filter((p) => p.step !== step);
     this.changed();
@@ -514,8 +519,14 @@ export class Store {
 
 function voiceName(voice: DrumVoice): string {
   const found = {
-    kick: 'Кик', snare: 'Снейр', clap: 'Хлопок', hihat: 'Хэт',
-    openhat: 'Открытый хэт', tom: 'Том', rim: 'Рим', cowbell: 'Ковбел',
+    kick: "Кик",
+    snare: "Снейр",
+    clap: "Хлопок",
+    hihat: "Хэт",
+    openhat: "Открытый хэт",
+    tom: "Том",
+    rim: "Рим",
+    cowbell: "Ковбел",
   } as Record<DrumVoice, string>;
   return found[voice];
 }
@@ -533,4 +544,4 @@ function loadSaved(): Project | null {
 }
 
 export const store = new Store();
-export { emptyProject }; 
+export { emptyProject };

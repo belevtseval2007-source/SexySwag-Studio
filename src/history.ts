@@ -1,5 +1,5 @@
 // src/history.ts
-import type { Project } from './types';
+import type { Project } from "./types";
 
 export class HistoryManager {
   private undoStack: Project[] = [];
@@ -10,11 +10,11 @@ export class HistoryManager {
   /** Сохраняет текущее состояние перед изменением */
   push(project: Project): void {
     if (!this.isEnabled) return;
-    
+
     // Делаем глубокую копию проекта
     const snapshot = structuredClone(project);
     this.undoStack.push(snapshot);
-    
+
     if (this.undoStack.length > this.maxHistory) {
       this.undoStack.shift(); // Удаляем самое старое
     }

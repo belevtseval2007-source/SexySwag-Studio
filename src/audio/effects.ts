@@ -1,17 +1,21 @@
 // src/audio/effects.ts
 // Аудио-эффекты на чистом Web Audio API: Reverb, Delay, Compressor.
 
-/** 
+/**
  * Генерирует импульсный отклик (Impulse Response) для реверба.
  * Вместо загрузки внешних WAV-файлов, мы программно создаём шум с экспоненциальным затуханием.
  * @param duration Длительность хвоста реверба в секундах
  * @param decay Скорость затухания (чем больше, тем быстрее стихает)
  */
-export function createReverbImpulse(ctx: BaseAudioContext, duration = 2.5, decay = 2.0): AudioBuffer {
+export function createReverbImpulse(
+  ctx: BaseAudioContext,
+  duration = 2.5,
+  decay = 2.0
+): AudioBuffer {
   const sampleRate = ctx.sampleRate;
   const length = sampleRate * duration;
   const impulse = ctx.createBuffer(2, length, sampleRate);
-  
+
   const left = impulse.getChannelData(0);
   const right = impulse.getChannelData(1);
 
@@ -105,7 +109,7 @@ export class DelayEffect {
     this.wetGain = ctx.createGain();
 
     // Настройки фильтра для эффекта "затухающего эха" (обрезаем высокие частоты в петле)
-    this.filter.type = 'lowpass';
+    this.filter.type = "lowpass";
     this.filter.frequency.value = 3000;
 
     this.delay.delayTime.value = initialTime;

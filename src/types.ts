@@ -1,5 +1,5 @@
 // Модель данных проекта. Типы выводятся из схем Zod (src/schemas.ts).
-import { z } from 'zod';
+import { z } from "zod";
 import {
   SynthParamsSchema,
   NoteSchema,
@@ -12,8 +12,8 @@ import {
   PatternSchema,
   SceneSchema,
   ProjectSchema,
-} from './schemas';
-import { CURRENT_SCHEMA_VERSION } from './migrations';
+} from "./schemas";
+import { CURRENT_SCHEMA_VERSION } from "./migrations";
 
 // --- Экспорт типов, выведенных из схем Zod ---
 
@@ -33,9 +33,9 @@ export type Project = z.infer<typeof ProjectSchema>;
 
 // --- Дополнительные типы ---
 
-export type DrumVoice = 'kick' | 'snare' | 'clap' | 'hihat' | 'openhat' | 'tom' | 'rim' | 'cowbell';
-export type OscType = 'sine' | 'square' | 'sawtooth' | 'triangle';
-export type AutomationParam = 'volume' | 'pan' | 'cutoff';
+export type DrumVoice = "kick" | "snare" | "clap" | "hihat" | "openhat" | "tom" | "rim" | "cowbell";
+export type OscType = "sine" | "square" | "sawtooth" | "triangle";
+export type AutomationParam = "volume" | "pan" | "cutoff";
 
 export interface TrackEffects {
   reverb: { enabled: boolean; mix: number };
@@ -53,7 +53,7 @@ export interface VstPluginInfo {
   subCategories: string;
   classId: string;
   /** Предполагаемый тип по заявленным сабкатегориям ('effect' | 'instrument'). */
-  hintedKind?: 'effect' | 'instrument' | 'unknown';
+  hintedKind?: "effect" | "instrument" | "unknown";
 }
 
 export interface VstParameterInfo {
@@ -72,10 +72,16 @@ export interface VstScanError {
 }
 
 export type VstMidiEvent =
-  | { type: 'noteOn'; note: number; velocity: number; channel?: number; offset: number }
-  | { type: 'noteOff'; note: number; velocity?: number; channel?: number; offset: number }
-  | { type: 'controller'; controllerNumber: number; controllerValue: number; channel?: number; offset: number }
-  | { type: 'pitchBend'; value: number; channel?: number; offset: number };
+  | { type: "noteOn"; note: number; velocity: number; channel?: number; offset: number }
+  | { type: "noteOff"; note: number; velocity?: number; channel?: number; offset: number }
+  | {
+      type: "controller";
+      controllerNumber: number;
+      controllerValue: number;
+      channel?: number;
+      offset: number;
+    }
+  | { type: "pitchBend"; value: number; channel?: number; offset: number };
 
 export const DEFAULT_EFFECTS: TrackEffects = {
   reverb: { enabled: false, mix: 0.2 },
@@ -92,18 +98,27 @@ export const PITCH_LOW = 36; // C2
 export const PITCH_HIGH = 84; // C6
 
 export const DRUM_VOICES: { value: DrumVoice; label: string }[] = [
-  { value: 'kick', label: 'Кик' },
-  { value: 'snare', label: 'Снейр' },
-  { value: 'clap', label: 'Хлопок' },
-  { value: 'hihat', label: 'Хэт' },
-  { value: 'openhat', label: 'Открытый хэт' },
-  { value: 'tom', label: 'Том' },
-  { value: 'rim', label: 'Рим' },
-  { value: 'cowbell', label: 'Ковбел' },
+  { value: "kick", label: "Кик" },
+  { value: "snare", label: "Снейр" },
+  { value: "clap", label: "Хлопок" },
+  { value: "hihat", label: "Хэт" },
+  { value: "openhat", label: "Открытый хэт" },
+  { value: "tom", label: "Том" },
+  { value: "rim", label: "Рим" },
+  { value: "cowbell", label: "Ковбел" },
 ];
 
-export const OSC_TYPES: OscType[] = ['sine', 'square', 'sawtooth', 'triangle'];
-export const TRACK_COLORS = ['#7c5cff', '#00e5a0', '#ff5c7a', '#ffb454', '#4dc9ff', '#c77dff', '#9be15d', '#ff8a3d'];
+export const OSC_TYPES: OscType[] = ["sine", "square", "sawtooth", "triangle"];
+export const TRACK_COLORS = [
+  "#7c5cff",
+  "#00e5a0",
+  "#ff5c7a",
+  "#ffb454",
+  "#4dc9ff",
+  "#c77dff",
+  "#9be15d",
+  "#ff8a3d",
+];
 
 // --- Утилиты ---
 
@@ -111,10 +126,23 @@ export function midiToFreq(midi: number): number {
   return 440 * Math.pow(2, (midi - 69) / 12);
 }
 
-const NOTE_NAMES = ['До', 'До#', 'Ре', 'Ре#', 'Ми', 'Фа', 'Фа#', 'Соль', 'Соль#', 'Ля', 'Ля#', 'Си'];
+const NOTE_NAMES = [
+  "До",
+  "До#",
+  "Ре",
+  "Ре#",
+  "Ми",
+  "Фа",
+  "Фа#",
+  "Соль",
+  "Соль#",
+  "Ля",
+  "Ля#",
+  "Си",
+];
 
 export function midiToName(midi: number): string {
-  const name = NOTE_NAMES[midi % 12] ?? '?';
+  const name = NOTE_NAMES[midi % 12] ?? "?";
   const octave = Math.floor(midi / 12) - 1;
   return `${name}${octave}`;
 }
@@ -129,8 +157,8 @@ export function makeId(): string {
 
 export function defaultSynth(): SynthParams {
   return {
-    osc: 'sawtooth',
-    osc2: 'square',
+    osc: "sawtooth",
+    osc2: "square",
     detune: 8,
     attack: 0.01,
     decay: 0.18,
@@ -144,10 +172,15 @@ export function defaultSynth(): SynthParams {
 
 // --- Фабрики сущностей ---
 
-export function makeDrumTrack(name: string, voice: DrumVoice, length: number, color: string): DrumTrack {
+export function makeDrumTrack(
+  name: string,
+  voice: DrumVoice,
+  length: number,
+  color: string
+): DrumTrack {
   return {
     id: makeId(),
-    kind: 'drum',
+    kind: "drum",
     name,
     voice,
     steps: new Array(length).fill(false),
@@ -162,10 +195,14 @@ export function makeDrumTrack(name: string, voice: DrumVoice, length: number, co
   };
 }
 
-export function makeInstrumentTrack(name: string, color: string, params?: Partial<SynthParams>): InstrumentTrack {
+export function makeInstrumentTrack(
+  name: string,
+  color: string,
+  params?: Partial<SynthParams>
+): InstrumentTrack {
   return {
     id: makeId(),
-    kind: 'instrument',
+    kind: "instrument",
     name,
     notes: [],
     volume: 0.7,
@@ -180,10 +217,15 @@ export function makeInstrumentTrack(name: string, color: string, params?: Partia
   };
 }
 
-export function makeSamplerTrack(name: string, color: string, sampleId: string, sampleName: string): SamplerTrack {
+export function makeSamplerTrack(
+  name: string,
+  color: string,
+  sampleId: string,
+  sampleName: string
+): SamplerTrack {
   return {
     id: makeId(),
-    kind: 'sampler',
+    kind: "sampler",
     name,
     sampleId,
     sampleName,
@@ -217,17 +259,24 @@ export function demoProject(): Project {
     return arr;
   };
 
-  const kick = makeDrumTrack('Кик', 'kick', length, TRACK_COLORS[0] as string);
+  const kick = makeDrumTrack("Кик", "kick", length, TRACK_COLORS[0] as string);
   kick.steps = steps([0, 7, 10]);
-  const snare = makeDrumTrack('Снейр', 'snare', length, TRACK_COLORS[1] as string);
+  const snare = makeDrumTrack("Снейр", "snare", length, TRACK_COLORS[1] as string);
   snare.steps = steps([4, 12]);
-  const hat = makeDrumTrack('Хэт', 'hihat', length, TRACK_COLORS[2] as string);
+  const hat = makeDrumTrack("Хэт", "hihat", length, TRACK_COLORS[2] as string);
   hat.steps = steps([0, 2, 4, 6, 8, 10, 12, 14]);
-  const clap = makeDrumTrack('Хлопок', 'clap', length, TRACK_COLORS[3] as string);
+  const clap = makeDrumTrack("Хлопок", "clap", length, TRACK_COLORS[3] as string);
   clap.steps = steps([12]);
 
-  const bass = makeInstrumentTrack('Бас', TRACK_COLORS[4] as string, {
-    osc: 'sawtooth', osc2: 'sine', cutoff: 520, resonance: 8, attack: 0.005, decay: 0.2, sustain: 0.5, release: 0.15,
+  const bass = makeInstrumentTrack("Бас", TRACK_COLORS[4] as string, {
+    osc: "sawtooth",
+    osc2: "sine",
+    cutoff: 520,
+    resonance: 8,
+    attack: 0.005,
+    decay: 0.2,
+    sustain: 0.5,
+    release: 0.15,
   });
   bass.notes = [
     { step: 0, pitch: 33, length: 3, velocity: 1 },
@@ -236,29 +285,51 @@ export function demoProject(): Project {
     { step: 14, pitch: 40, length: 2, velocity: 0.8 },
   ];
 
-  const arp = makeInstrumentTrack('Арпеджио', TRACK_COLORS[5] as string, {
-    osc: 'square', osc2: 'triangle', detune: 12, cutoff: 2600, resonance: 3, attack: 0.004, decay: 0.12, sustain: 0.25, release: 0.2,
+  const arp = makeInstrumentTrack("Арпеджио", TRACK_COLORS[5] as string, {
+    osc: "square",
+    osc2: "triangle",
+    detune: 12,
+    cutoff: 2600,
+    resonance: 3,
+    attack: 0.004,
+    decay: 0.12,
+    sustain: 0.25,
+    release: 0.2,
   });
   const chord = [69, 72, 76, 79];
-  arp.notes = chord.concat(chord.slice(1).reverse()).map((pitch, i) => ({ step: i * 2, pitch, length: 2, velocity: 0.7 }));
+  arp.notes = chord
+    .concat(chord.slice(1).reverse())
+    .map((pitch, i) => ({ step: i * 2, pitch, length: 2, velocity: 0.7 }));
 
-  const pad = makeInstrumentTrack('Пэд', TRACK_COLORS[6] as string, {
-    osc: 'triangle', osc2: 'sawtooth', detune: 18, cutoff: 1500, resonance: 1, attack: 0.6, decay: 0.8, sustain: 0.8, release: 1.2,
+  const pad = makeInstrumentTrack("Пэд", TRACK_COLORS[6] as string, {
+    osc: "triangle",
+    osc2: "sawtooth",
+    detune: 18,
+    cutoff: 1500,
+    resonance: 1,
+    attack: 0.6,
+    decay: 0.8,
+    sustain: 0.8,
+    release: 1.2,
   });
   pad.notes = [
-    { step: 0, pitch: 57, length: 8, velocity: 0.5 }, { step: 0, pitch: 60, length: 8, velocity: 0.45 }, { step: 0, pitch: 64, length: 8, velocity: 0.45 },
-    { step: 8, pitch: 53, length: 8, velocity: 0.5 }, { step: 8, pitch: 60, length: 8, velocity: 0.45 }, { step: 8, pitch: 65, length: 8, velocity: 0.45 },
+    { step: 0, pitch: 57, length: 8, velocity: 0.5 },
+    { step: 0, pitch: 60, length: 8, velocity: 0.45 },
+    { step: 0, pitch: 64, length: 8, velocity: 0.45 },
+    { step: 8, pitch: 53, length: 8, velocity: 0.5 },
+    { step: 8, pitch: 60, length: 8, velocity: 0.45 },
+    { step: 8, pitch: 65, length: 8, velocity: 0.45 },
   ];
 
   pad.effects.reverb.enabled = true;
   pad.effects.reverb.mix = 0.4;
 
-  const mainPattern = createPattern('Паттерн 1', length, [kick, snare, hat, clap, bass, arp, pad]);
-  const emptyScene = createScene('Сцена 1', [mainPattern.id]);
+  const mainPattern = createPattern("Паттерн 1", length, [kick, snare, hat, clap, bass, arp, pad]);
+  const emptyScene = createScene("Сцена 1", [mainPattern.id]);
 
   return {
     schemaVersion: CURRENT_SCHEMA_VERSION,
-    name: 'Демо',
+    name: "Демо",
     bpm: 128,
     swing: 0.08,
     master: 0.9,
@@ -273,15 +344,15 @@ export function demoProject(): Project {
 export function emptyProject(): Project {
   const length = 16;
   const tracks = [
-    makeDrumTrack('Кик', 'kick', length, TRACK_COLORS[0] as string),
-    makeInstrumentTrack('Синт', TRACK_COLORS[1] as string),
+    makeDrumTrack("Кик", "kick", length, TRACK_COLORS[0] as string),
+    makeInstrumentTrack("Синт", TRACK_COLORS[1] as string),
   ];
-  const mainPattern = createPattern('Паттерн 1', length, tracks);
-  const emptyScene = createScene('Сцена 1', [mainPattern.id]);
+  const mainPattern = createPattern("Паттерн 1", length, tracks);
+  const emptyScene = createScene("Сцена 1", [mainPattern.id]);
 
   return {
     schemaVersion: CURRENT_SCHEMA_VERSION,
-    name: 'Без названия',
+    name: "Без названия",
     bpm: 120,
     swing: 0,
     master: 0.9,

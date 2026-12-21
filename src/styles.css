@@ -13,7 +13,11 @@
   --head-w: 236px;
   --cw: 26px;
   --rh: 19px;
-  font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+  font-family:
+    "Segoe UI",
+    system-ui,
+    -apple-system,
+    sans-serif;
 }
 
 * {
@@ -54,7 +58,9 @@ button {
   border-radius: 6px;
   padding: 5px 10px;
   cursor: pointer;
-  transition: background 0.12s, border-color 0.12s;
+  transition:
+    background 0.12s,
+    border-color 0.12s;
 }
 
 button:hover {
@@ -596,7 +602,9 @@ input[type="range"] {
   color: var(--text);
   opacity: 0;
   transform: translateY(8px);
-  transition: opacity 0.2s, transform 0.2s;
+  transition:
+    opacity 0.2s,
+    transform 0.2s;
   pointer-events: none;
   z-index: 50;
   max-width: 460px;
@@ -649,7 +657,8 @@ input[type="range"] {
   z-index: 10;
 }
 
-.gutter:hover, .gutter:active {
+.gutter:hover,
+.gutter:active {
   background-color: var(--accent); /* Подсветка фиолетовым при наведении */
 }
 

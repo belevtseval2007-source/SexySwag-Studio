@@ -2,11 +2,11 @@
 // Обычный проект рендерится одним OfflineAudioContext. Если на дорожках есть
 // VST3-вставки, дорожки с ними рендерятся отдельными стемами и прогоняются
 // через нативный хост в главном процессе, после чего стемы суммируются.
-import type { Pattern, Project, Track } from '../types';
-import { scheduleStep, stepDuration, isAudible } from './schedule';
-import { ReverbEffect, DelayEffect } from './effects';
-import { processWithVst, renderVstInstrument } from './vst';
-import type { VstMidiEvent } from '../types';
+import type { Pattern, Project, Track } from "../types";
+import { scheduleStep, stepDuration, isAudible } from "./schedule";
+import { ReverbEffect, DelayEffect } from "./effects";
+import { processWithVst, renderVstInstrument } from "./vst";
+import type { VstMidiEvent } from "../types";
 
 const SAMPLE_RATE = 44100;
 
@@ -14,8 +14,12 @@ const SAMPLE_RATE = 44100;
  * Рендерит проект целиком (несколько повторов подряд) в 16-битный WAV.
  * @param loops сколько раз пройти паттерн — так из одного такта получается аранжировка
  */
-export async function renderProjectToWav(project: Project, loops = 4): Promise<Uint8Array<ArrayBuffer>> {
-  const pattern = project.patterns.find((p) => p.id === project.activePatternId) || project.patterns[0]!;
+export async function renderProjectToWav(
+  project: Project,
+  loops = 4
+): Promise<Uint8Array<ArrayBuffer>> {
+  const pattern =
+    project.patterns.find((p) => p.id === project.activePatternId) || project.patterns[0]!;
 
   const sd = stepDuration(project.bpm);
   const patternSeconds = pattern.length * sd;
@@ -52,7 +56,7 @@ export async function renderProjectToWav(project: Project, loops = 4): Promise<U
 
   // 3. VSTi-инструменты: MIDI-события → аудио через плагин.
   for (const track of vstInstrumentTracks) {
-    if (!track.vst || !('notes' in track)) continue;
+    if (!track.vst || !("notes" in track)) continue;
     const events = collectMidiEvents(track, project, pattern, loops);
     const rendered = await renderVstInstrument(track.vst, events, frames, SAMPLE_RATE);
     if (!rendered.ok || !rendered.channels) {
@@ -67,12 +71,12 @@ export async function renderProjectToWav(project: Project, loops = 4): Promise<U
 
 /** true, если дорожка несёт VST3-инструмент (VSTi). */
 function isVstInstrumentTrack(track: Track): boolean {
-  return track.vst?.kind === 'instrument';
+  return track.vst?.kind === "instrument";
 }
 
 /** true, если дорожка несёт VST3-эффект. */
 function isVstEffectTrack(track: Track): boolean {
-  return !!track.vst?.enabled && track.vst.kind !== 'instrument';
+  return !!track.vst?.enabled && track.vst.kind !== "instrument";
 }
 
 /**
@@ -83,7 +87,7 @@ export function collectMidiEvents(
   track: { notes: Array<{ step: number; pitch: number; length: number; velocity: number }> },
   project: Project,
   pattern: Pattern,
-  loops = 1,
+  loops = 1
 ): VstMidiEvent[] {
   const sd = stepDuration(project.bpm);
   const events: VstMidiEvent[] = [];
@@ -94,7 +98,7 @@ export function collectMidiEvents(
       const end = (loop * pattern.length + note.step + note.length) * sd;
       const channel = 0;
       events.push({
-        type: 'noteOn',
+        type: "noteOn",
         // Барабаны GM: канал 10 оставляем; VSTi синтезаторы — 0. Для дорожек
         // синтеза/сэмпла используем обычный канал.
         note: note.pitch,
@@ -103,7 +107,7 @@ export function collectMidiEvents(
         offset: Math.round(start * SAMPLE_RATE),
       });
       events.push({
-        type: 'noteOff',
+        type: "noteOff",
         note: note.pitch,
         channel,
         offset: Math.round(end * SAMPLE_RATE),
@@ -120,7 +124,7 @@ async function renderDirect(
   pattern: Pattern,
   loops: number,
   tracks: Track[],
-  frames: number,
+  frames: number
 ): Promise<AudioBuffer> {
   const ctx = new OfflineAudioContext(2, frames, SAMPLE_RATE);
 
@@ -148,7 +152,7 @@ async function renderTracks(
   pattern: Pattern,
   loops: number,
   tracks: Track[],
-  frames: number,
+  frames: number
 ): Promise<Float32Array[]> {
   const ctx = new OfflineAudioContext(2, frames, SAMPLE_RATE);
   const master = ctx.createGain();
@@ -159,13 +163,13 @@ async function renderTracks(
   scheduleTracks(ctx, master, project, pattern, loops, tracks, reverbBus, delayBus);
 
   const buffer = await ctx.startRendering();
-  return [
-    new Float32Array(buffer.getChannelData(0)),
-    new Float32Array(buffer.getChannelData(1)),
-  ];
+  return [new Float32Array(buffer.getChannelData(0)), new Float32Array(buffer.getChannelData(1))];
 }
 
-function createEffectBuses(ctx: BaseAudioContext, master: AudioNode): { reverbBus: GainNode; delayBus: GainNode } {
+function createEffectBuses(
+  ctx: BaseAudioContext,
+  master: AudioNode
+): { reverbBus: GainNode; delayBus: GainNode } {
   const reverbBus = ctx.createGain();
   const reverbEffect = new ReverbEffect(ctx);
   reverbBus.connect(reverbEffect.input);
@@ -189,7 +193,7 @@ function scheduleTracks(
   loops: number,
   tracks: Track[],
   reverbBus: AudioNode,
-  delayBus: AudioNode,
+  delayBus: AudioNode
 ): void {
   const sd = stepDuration(project.bpm);
   const trackPattern: Pattern = { ...pattern, tracks };
@@ -203,7 +207,11 @@ function scheduleTracks(
 }
 
 /** Суммирует стемы и применяет мастер-громкость и лимитер. */
-async function mixStems(stems: Float32Array[][], masterVolume: number, frames: number): Promise<AudioBuffer> {
+async function mixStems(
+  stems: Float32Array[][],
+  masterVolume: number,
+  frames: number
+): Promise<AudioBuffer> {
   const ctx = new OfflineAudioContext(2, frames, SAMPLE_RATE);
 
   const limiter = ctx.createDynamicsCompressor();
@@ -221,7 +229,9 @@ async function mixStems(stems: Float32Array[][], masterVolume: number, frames: n
   for (const stem of stems) {
     const buffer = ctx.createBuffer(2, frames, SAMPLE_RATE);
     buffer.getChannelData(0).set(fitChannel(stem[0] ?? new Float32Array(frames), frames));
-    buffer.getChannelData(1).set(fitChannel(stem[1] ?? stem[0] ?? new Float32Array(frames), frames));
+    buffer
+      .getChannelData(1)
+      .set(fitChannel(stem[1] ?? stem[0] ?? new Float32Array(frames), frames));
 
     const source = ctx.createBufferSource();
     source.buffer = buffer;
@@ -253,10 +263,10 @@ export function encodeWav(buffer: AudioBuffer): Uint8Array<ArrayBuffer> {
     for (let i = 0; i < text.length; i++) view.setUint8(offset + i, text.charCodeAt(i));
   };
 
-  writeText(0, 'RIFF');
+  writeText(0, "RIFF");
   view.setUint32(4, 36 + dataSize, true);
-  writeText(8, 'WAVE');
-  writeText(12, 'fmt ');
+  writeText(8, "WAVE");
+  writeText(12, "fmt ");
   view.setUint32(16, 16, true);
   view.setUint16(20, 1, true); // PCM
   view.setUint16(22, channels, true);
@@ -264,7 +274,7 @@ export function encodeWav(buffer: AudioBuffer): Uint8Array<ArrayBuffer> {
   view.setUint32(28, buffer.sampleRate * channels * bytesPerSample, true);
   view.setUint16(32, channels * bytesPerSample, true);
   view.setUint16(34, 16, true);
-  writeText(36, 'data');
+  writeText(36, "data");
   view.setUint32(40, dataSize, true);
 
   // Каналы кодируются подряд: сначала все сэмплы L, затем (для стерео) R.

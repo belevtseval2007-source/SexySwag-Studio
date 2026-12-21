@@ -4,11 +4,11 @@
 // прагматичный подход: при запуске и при изменении параметров плагина паттерн
 // быстро рендерится через VST-хост и проигрывается из буфера. Задержка на
 // старте ~0.3–1 с, но параметры и изменения слышны сразу.
-import type { Pattern, Project, Track } from '../types';
-import { scheduleStep, stepDuration, isAudible } from './schedule';
-import { ReverbEffect, DelayEffect } from './effects';
-import { processWithVst, renderVstInstrument } from './vst';
-import { collectMidiEvents } from './wav';
+import type { Pattern, Project, Track } from "../types";
+import { scheduleStep, stepDuration, isAudible } from "./schedule";
+import { ReverbEffect, DelayEffect } from "./effects";
+import { processWithVst, renderVstInstrument } from "./vst";
+import { collectMidiEvents } from "./wav";
 
 const SAMPLE_RATE = 44100;
 
@@ -20,7 +20,8 @@ const SAMPLE_RATE = 44100;
  * сухие дорожки в превью не входят (они уже звучат живым Web Audio в движке).
  */
 export async function renderVstPreview(project: Project): Promise<Float32Array[] | null> {
-  const pattern = project.patterns.find((p) => p.id === project.activePatternId) || project.patterns[0];
+  const pattern =
+    project.patterns.find((p) => p.id === project.activePatternId) || project.patterns[0];
   if (!pattern) return null;
 
   const sd = stepDuration(project.bpm);
@@ -36,13 +37,13 @@ export async function renderVstPreview(project: Project): Promise<Float32Array[]
   for (const track of vstTracks) {
     const vst = track.vst;
     if (!vst) continue;
-    if (vst.kind === 'instrument' && 'notes' in track) {
+    if (vst.kind === "instrument" && "notes" in track) {
       // VSTi: MIDI-события → аудио через плагин.
       const events = collectMidiEvents(track, project, pattern, 1);
       const rendered = await renderVstInstrument(vst, events, frames, SAMPLE_RATE);
       if (!rendered.ok || !rendered.channels) continue;
       stems.push(rendered.channels.map((channel) => fitChannel(channel, frames)));
-    } else if (vst.kind !== 'instrument') {
+    } else if (vst.kind !== "instrument") {
       // VST-эффект: дорожка рендерится сухим Web Audio стемом и прогоняется через плагин.
       const stem = await renderTracks(project, pattern, [track], frames);
       const processed = await processWithVst(vst, stem, SAMPLE_RATE, project.bpm);
@@ -71,7 +72,7 @@ async function renderTracks(
   project: Project,
   pattern: Pattern,
   tracks: Track[],
-  frames: number,
+  frames: number
 ): Promise<Float32Array[]> {
   const ctx = new OfflineAudioContext(2, frames, SAMPLE_RATE);
   const master = ctx.createGain();
@@ -99,10 +100,7 @@ async function renderTracks(
   }
 
   const buffer = await ctx.startRendering();
-  return [
-    new Float32Array(buffer.getChannelData(0)),
-    new Float32Array(buffer.getChannelData(1)),
-  ];
+  return [new Float32Array(buffer.getChannelData(0)), new Float32Array(buffer.getChannelData(1))];
 }
 
 function fitChannel(channel: Float32Array, frames: number): Float32Array {

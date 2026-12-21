@@ -1,7 +1,7 @@
 // Отдельный Node-процесс для VST3. Electron не может загрузить нативный
 // nvst3-host (собран под обычный Node), поэтому хост живёт в дочернем node.exe.
 // Это заодно изолирует падения плагинов от главного процесса приложения.
-const vst = require('./vst-host.cjs');
+const vst = require("./vst-host.cjs");
 
 let chain = Promise.resolve();
 
@@ -19,25 +19,25 @@ function handle(message) {
   try {
     let result;
     switch (action) {
-      case 'inspect':
+      case "inspect":
         result = vst.inspectPlugin(payload && payload.path);
         break;
-      case 'describe':
+      case "describe":
         result = vst.describe(payload || {});
         break;
-      case 'programs':
+      case "programs":
         result = vst.readPrograms(payload || {});
         break;
-      case 'parameters':
+      case "parameters":
         result = vst.readParameters(payload || {});
         break;
-      case 'state':
+      case "state":
         result = vst.readState(payload || {});
         break;
-      case 'process':
+      case "process":
         result = vst.processAudio(payload || {});
         break;
-      case 'instrument':
+      case "instrument":
         result = vst.processInstrument(payload || {});
         break;
       default:
@@ -49,7 +49,7 @@ function handle(message) {
   }
 }
 
-process.on('message', (message) => {
+process.on("message", (message) => {
   // Плагины грузятся последовательно: один экземпляр за раз.
   chain = chain
     .then(() => handle(message))
@@ -62,6 +62,6 @@ process.on('message', (message) => {
     });
 });
 
-process.on('disconnect', () => {
+process.on("disconnect", () => {
   process.exit(0);
 });

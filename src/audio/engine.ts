@@ -1,11 +1,11 @@
 // Транспорт и планировщик. Классическая схема «двух часов»: таймер с маленьким шагом планирует события
 // вперёд по часам AudioContext, а визуализация следует за очередью через requestAnimationFrame.
-import type { DrumVoice, Project, SynthParams } from '../types';
-import { scheduleStep, stepDuration, STEPS_PER_BEAT } from './schedule';
-import { triggerDrum } from './drums';
-import { playNote } from './synth';
-import { ReverbEffect, DelayEffect } from './effects';
-import { renderVstPreview } from './vst-preview';
+import type { DrumVoice, Project, SynthParams } from "../types";
+import { scheduleStep, stepDuration, STEPS_PER_BEAT } from "./schedule";
+import { triggerDrum } from "./drums";
+import { playNote } from "./synth";
+import { ReverbEffect, DelayEffect } from "./effects";
+import { renderVstPreview } from "./vst-preview";
 
 /** Интервал таймера планирования, мс. */
 const LOOKAHEAD_MS = 25;
@@ -31,7 +31,7 @@ export class AudioEngine {
   private getProject: () => Project;
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
-  
+
   // Шины эффектов
   private reverbEffect: ReverbEffect | null = null;
   private delayEffect: DelayEffect | null = null;
@@ -57,11 +57,16 @@ export class AudioEngine {
   }
 
   /** Лениво создаёт AudioContext и все шины. */
-  private ensure(): { ctx: AudioContext; master: GainNode; reverbBus: GainNode; delayBus: GainNode } {
+  private ensure(): {
+    ctx: AudioContext;
+    master: GainNode;
+    reverbBus: GainNode;
+    delayBus: GainNode;
+  } {
     if (!this.ctx || !this.master || !this.reverbBus || !this.delayBus) {
-      const ctx = new AudioContext({ latencyHint: 'interactive' });
+      const ctx = new AudioContext({ latencyHint: "interactive" });
       globalCtx = ctx; // Сохраняем для state.ts
-      
+
       // 1. Лимитер и Мастер
       const limiter = ctx.createDynamicsCompressor();
       limiter.threshold.value = -8;
@@ -69,7 +74,7 @@ export class AudioEngine {
       limiter.ratio.value = 6;
       limiter.attack.value = 0.003;
       limiter.release.value = 0.18;
-      
+
       const master = ctx.createGain();
       master.gain.value = this.getProject().master;
       master.connect(limiter);
@@ -80,7 +85,7 @@ export class AudioEngine {
       const reverbEffect = new ReverbEffect(ctx);
       reverbBus.connect(reverbEffect.input);
       reverbEffect.output.connect(master);
-      reverbEffect.setMix(1.0); 
+      reverbEffect.setMix(1.0);
 
       // 3. Шина Дилея
       const delayBus = ctx.createGain();
@@ -96,11 +101,11 @@ export class AudioEngine {
       this.reverbEffect = reverbEffect;
       this.delayEffect = delayEffect;
     }
-    return { 
-      ctx: this.ctx, 
-      master: this.master, 
-      reverbBus: this.reverbBus, 
-      delayBus: this.delayBus 
+    return {
+      ctx: this.ctx,
+      master: this.master,
+      reverbBus: this.reverbBus,
+      delayBus: this.delayBus,
     };
   }
 
@@ -134,7 +139,7 @@ export class AudioEngine {
 
   async start(): Promise<void> {
     const { ctx } = this.ensure();
-    if (ctx.state === 'suspended') await ctx.resume();
+    if (ctx.state === "suspended") await ctx.resume();
 
     this.step = 0;
     this.queue = [];
@@ -195,9 +200,7 @@ export class AudioEngine {
 
     const buffer = ctx.createBuffer(2, channels[0]!.length, ctx.sampleRate);
     (buffer.getChannelData(0) as Float32Array).set(channels[0] as Float32Array);
-    (buffer.getChannelData(1) as Float32Array).set(
-      (channels[1] ?? channels[0]) as Float32Array,
-    );
+    (buffer.getChannelData(1) as Float32Array).set((channels[1] ?? channels[0]) as Float32Array);
 
     const source = ctx.createBufferSource();
     source.buffer = buffer;
@@ -238,43 +241,45 @@ export class AudioEngine {
 
   private tick(): void {
     if (!this.ctx || !this.master || !this.playing) return;
-    
+
     const buses = this.ensure();
     const project = this.getProject();
-    
+
     const scene = project.scenes.find((s) => s.id === project.activeSceneId) || project.scenes[0];
-    const sequence = scene && scene.sequence.length > 0 ? scene.sequence : [project.activePatternId];
-    
-    const firstPatternLength = project.patterns.find(p => p.id === sequence[0])?.length || 16;
-    
+    const sequence =
+      scene && scene.sequence.length > 0 ? scene.sequence : [project.activePatternId];
+
+    const firstPatternLength = project.patterns.find((p) => p.id === sequence[0])?.length || 16;
+
     const sd = stepDuration(project.bpm);
     const horizon = this.ctx.currentTime + SCHEDULE_AHEAD;
 
     // При активном VST-превью дорожки с VST3 не озвучиваются живой сеткой Web Audio:
     // их (уже с плагином) играет превью-буфер. Иначе был бы двойной звук.
     const livePatterns = project.patterns.map((p) =>
-      this.vstActive ? { ...p, tracks: p.tracks.filter((t) => !t.vst?.enabled) } : p,
+      this.vstActive ? { ...p, tracks: p.tracks.filter((t) => !t.vst?.enabled) } : p
     );
 
     while (this.nextTime < horizon) {
       const currentSeqIndex = Math.floor(this.step / firstPatternLength) % sequence.length;
       const currentPatternId = sequence[currentSeqIndex];
-      const currentPattern = livePatterns.find((p) => p.id === currentPatternId) || livePatterns[0]!;
-      
+      const currentPattern =
+        livePatterns.find((p) => p.id === currentPatternId) || livePatterns[0]!;
+
       const scheduledStep = this.step % currentPattern.length;
-      
+
       const swing = scheduleStep(
-        this.ctx, 
-        this.master, 
-        project, 
-        currentPattern, 
-        scheduledStep, 
-        this.nextTime, 
+        this.ctx,
+        this.master,
+        project,
+        currentPattern,
+        scheduledStep,
+        this.nextTime,
         this.metronome,
         buses.reverbBus,
         buses.delayBus
       );
-      
+
       this.queue.push({ step: scheduledStep, time: this.nextTime + swing });
       this.nextTime += sd;
       this.step += 1;
@@ -313,7 +318,9 @@ export class AudioEngine {
     const gain = ctx.createGain();
     gain.gain.value = this.getProject().master;
     gain.connect(master);
-    playNote(ctx, gain, params, midi, ctx.currentTime + 0.01, duration, 0.9, () => gain.disconnect());
+    playNote(ctx, gain, params, midi, ctx.currentTime + 0.01, duration, 0.9, () =>
+      gain.disconnect()
+    );
   }
 
   get sampleRate(): number {

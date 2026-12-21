@@ -1,10 +1,10 @@
 // src/schemas.ts
-import { z } from 'zod';
-import { migrateProject, CURRENT_SCHEMA_VERSION } from './migrations';
+import { z } from "zod";
+import { migrateProject, CURRENT_SCHEMA_VERSION } from "./migrations";
 
 export const SynthParamsSchema = z.object({
-  osc: z.enum(['sine', 'square', 'sawtooth', 'triangle']).default('sawtooth'),
-  osc2: z.enum(['sine', 'square', 'sawtooth', 'triangle']).default('square'),
+  osc: z.enum(["sine", "square", "sawtooth", "triangle"]).default("sawtooth"),
+  osc2: z.enum(["sine", "square", "sawtooth", "triangle"]).default("square"),
   detune: z.number().min(-100).max(100).default(8),
   attack: z.number().min(0.001).max(10).default(0.01),
   decay: z.number().min(0.001).max(10).default(0.18),
@@ -27,69 +27,82 @@ export const AutomationPointSchema = z.object({
   value: z.number().min(0).max(1),
 });
 
-export const AutomationSchema = z.object({
-  volume: z.array(AutomationPointSchema).optional(),
-  pan: z.array(AutomationPointSchema).optional(),
-  cutoff: z.array(AutomationPointSchema).optional(),
-}).default({});
+export const AutomationSchema = z
+  .object({
+    volume: z.array(AutomationPointSchema).optional(),
+    pan: z.array(AutomationPointSchema).optional(),
+    cutoff: z.array(AutomationPointSchema).optional(),
+  })
+  .default({});
 
 export const VstSlotSchema = z.object({
   /** Путь к .vst3-бандлу (каталог или файл). */
   path: z.string().min(1),
   /** TUID класса из метаданных VST3 — защищает от подмены плагина. */
-  classId: z.string().default(''),
-  name: z.string().default('VST3'),
-  vendor: z.string().default(''),
-  category: z.string().default(''),
-  subCategories: z.string().default(''),
+  classId: z.string().default(""),
+  name: z.string().default("VST3"),
+  vendor: z.string().default(""),
+  category: z.string().default(""),
+  subCategories: z.string().default(""),
   enabled: z.boolean().default(true),
   /**
    * Тип плагина: 'effect' (вставка на сигнал дорожки) или 'instrument'
    * (VSTi: дорожка играется из MIDI, без аудио-входа). Поле необязательное —
    * определяется автоматически при загрузке, если не задано.
    */
-  kind: z.enum(['effect', 'instrument']).optional(),
+  kind: z.enum(["effect", "instrument"]).optional(),
   /** Выбранный пресет/программа плагина (IUnitInfo), если плагин их имеет. */
-  program: z.object({
-    unitId: z.number().int(),
-    programIndex: z.number().int().min(0),
-  }).nullable().default(null),
+  program: z
+    .object({
+      unitId: z.number().int(),
+      programIndex: z.number().int().min(0),
+    })
+    .nullable()
+    .default(null),
   /** Нормализованные значения параметров: ID → 0..1. */
   params: z.record(z.string(), z.number().min(0).max(1)).default({}),
   /** Сохранённое состояние плагина в Base64 (необязательно). */
-  state: z.string().default(''),
+  state: z.string().default(""),
 });
 
-export const TrackEffectsSchema = z.object({
-  reverb: z.object({
-    enabled: z.boolean().default(false),
-    mix: z.number().min(0).max(1).default(0.2),
-  }).default({ enabled: false, mix: 0.2 }),
-  delay: z.object({
-    enabled: z.boolean().default(false),
-    mix: z.number().min(0).max(1).default(0.2),
-    time: z.number().min(0.01).max(2).default(0.3),
-    feedback: z.number().min(0).max(0.95).default(0.3),
-  }).default({ enabled: false, mix: 0.2, time: 0.3, feedback: 0.3 }),
-  compressor: z.object({
-    enabled: z.boolean().default(false),
-  }).default({ enabled: false }),
-}).default({ 
-  reverb: { enabled: false, mix: 0.2 },
-  delay: { enabled: false, mix: 0.2, time: 0.3, feedback: 0.3 },
-  compressor: { enabled: false }
-});
+export const TrackEffectsSchema = z
+  .object({
+    reverb: z
+      .object({
+        enabled: z.boolean().default(false),
+        mix: z.number().min(0).max(1).default(0.2),
+      })
+      .default({ enabled: false, mix: 0.2 }),
+    delay: z
+      .object({
+        enabled: z.boolean().default(false),
+        mix: z.number().min(0).max(1).default(0.2),
+        time: z.number().min(0.01).max(2).default(0.3),
+        feedback: z.number().min(0).max(0.95).default(0.3),
+      })
+      .default({ enabled: false, mix: 0.2, time: 0.3, feedback: 0.3 }),
+    compressor: z
+      .object({
+        enabled: z.boolean().default(false),
+      })
+      .default({ enabled: false }),
+  })
+  .default({
+    reverb: { enabled: false, mix: 0.2 },
+    delay: { enabled: false, mix: 0.2, time: 0.3, feedback: 0.3 },
+    compressor: { enabled: false },
+  });
 
 // --- Схемы дорожек (Discriminated Union) ---
 
 const TrackBaseSchema = z.object({
   id: z.string().min(1),
-  name: z.string().min(1).default('Дорожка'),
+  name: z.string().min(1).default("Дорожка"),
   volume: z.number().min(0).max(1).default(0.8),
   pan: z.number().min(-1).max(1).default(0),
   mute: z.boolean().default(false),
   solo: z.boolean().default(false),
-  color: z.string().default('#7c5cff'),
+  color: z.string().default("#7c5cff"),
   automation: AutomationSchema,
   effects: TrackEffectsSchema,
   /** VST3-эффект в разрыве дорожки; применяется при экспорте WAV. */
@@ -97,25 +110,27 @@ const TrackBaseSchema = z.object({
 });
 
 export const DrumTrackSchema = TrackBaseSchema.extend({
-  kind: z.literal('drum'),
-  voice: z.enum(['kick', 'snare', 'clap', 'hihat', 'openhat', 'tom', 'rim', 'cowbell']).default('kick'),
+  kind: z.literal("drum"),
+  voice: z
+    .enum(["kick", "snare", "clap", "hihat", "openhat", "tom", "rim", "cowbell"])
+    .default("kick"),
   steps: z.array(z.boolean()).default([]),
 });
 
 export const InstrumentTrackSchema = TrackBaseSchema.extend({
-  kind: z.literal('instrument'),
+  kind: z.literal("instrument"),
   params: SynthParamsSchema,
   notes: z.array(NoteSchema).default([]),
 });
 
 export const SamplerTrackSchema = TrackBaseSchema.extend({
-  kind: z.literal('sampler'),
-  sampleId: z.string().default(''),
-  sampleName: z.string().default('Unknown'),
+  kind: z.literal("sampler"),
+  sampleId: z.string().default(""),
+  sampleName: z.string().default("Unknown"),
   notes: z.array(NoteSchema).default([]),
 });
 
-export const TrackSchema = z.discriminatedUnion('kind', [
+export const TrackSchema = z.discriminatedUnion("kind", [
   DrumTrackSchema,
   InstrumentTrackSchema,
   SamplerTrackSchema,
@@ -125,14 +140,14 @@ export const TrackSchema = z.discriminatedUnion('kind', [
 
 export const PatternSchema = z.object({
   id: z.string().min(1),
-  name: z.string().default('Паттерн'),
+  name: z.string().default("Паттерн"),
   length: z.number().int().min(1).default(16),
   tracks: z.array(TrackSchema).default([]),
 });
 
 export const SceneSchema = z.object({
   id: z.string().min(1),
-  name: z.string().default('Сцена'),
+  name: z.string().default("Сцена"),
   sequence: z.array(z.string()).default([]),
 });
 
@@ -140,7 +155,7 @@ export const SceneSchema = z.object({
 
 export const ProjectSchema = z.object({
   schemaVersion: z.number().int().default(CURRENT_SCHEMA_VERSION),
-  name: z.string().default('Без названия'),
+  name: z.string().default("Без названия"),
   bpm: z.number().min(40).max(240).default(120),
   swing: z.number().min(0).max(0.5).default(0),
   master: z.number().min(0).max(1).default(0.9),
@@ -148,16 +163,20 @@ export const ProjectSchema = z.object({
   scenes: z.array(SceneSchema).min(1),
   activePatternId: z.string().min(1),
   activeSceneId: z.string().min(1),
-  
+
   // Хранилище сэмплов внутри JSON (Base64)
-  samples: z.record(z.string(), z.string()).default({}), 
+  samples: z.record(z.string(), z.string()).default({}),
 });
+
+export type ParsedProject = z.infer<typeof ProjectSchema>;
 
 // --- Функция для безопасного парсинга с миграциями ---
 
-export function parseProject(raw: unknown): { success: true; data: any } | { success: false; error: string } {
-  if (typeof raw !== 'object' || raw === null) {
-    return { success: false, error: 'Данные не являются объектом JSON' };
+export function parseProject(
+  raw: unknown
+): { success: true; data: z.infer<typeof ProjectSchema> } | { success: false; error: string } {
+  if (typeof raw !== "object" || raw === null) {
+    return { success: false, error: "Данные не являются объектом JSON" };
   }
 
   // 1. Применяем миграции (приводим старый формат к новому)
@@ -165,11 +184,11 @@ export function parseProject(raw: unknown): { success: true; data: any } | { suc
 
   // 2. Валидируем через Zod
   const result = ProjectSchema.safeParse(migrated);
-  
+
   if (result.success) {
     return { success: true, data: result.data };
   } else {
-    const errorMsg = result.error.issues.map(e => `${e.path.join('.')}: ${e.message}`).join('; ');
+    const errorMsg = result.error.issues.map((e) => `${e.path.join(".")}: ${e.message}`).join("; ");
     return { success: false, error: `Ошибка валидации: ${errorMsg}` };
   }
 }

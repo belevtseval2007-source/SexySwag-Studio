@@ -5,39 +5,39 @@
 // Поддерживаются VST3-эффекты (офлайн/WAV и live-превью) и VST3-инструменты
 // (VSTi): для инструментов аудио генерируется из MIDI-событий. Также
 // доступны программы/пресеты плагина (IUnitInfo // IProgramListData).
-const fs = require('node:fs');
-const path = require('node:path');
-const { Host, MediaType, BusDirection, BusType } = require('nvst3-host');
+const fs = require("node:fs");
+const path = require("node:path");
+const { Host } = require("nvst3-host");
 
 const BLOCK_SIZE = 512;
 
 function errorMessage(error) {
-  if (!error) return 'Неизвестная ошибка VST3';
-  const code = error.code ? `[${error.code}] ` : '';
+  if (!error) return "Неизвестная ошибка VST3";
+  const code = error.code ? `[${error.code}] ` : "";
   return `${code}${error.message || String(error)}`;
 }
 
 function looksLikeBundle(pluginPath) {
   const stat = fs.statSync(pluginPath);
   if (!stat.isDirectory()) return true; // Linux/редкие Windows-сборки: один файл .vst3
-  return fs.existsSync(path.join(pluginPath, 'Contents'));
+  return fs.existsSync(path.join(pluginPath, "Contents"));
 }
 
 function assertPluginPath(pluginPath) {
-  if (typeof pluginPath !== 'string' || !pluginPath.trim()) {
-    throw new Error('Не указан путь к VST3-плагину');
+  if (typeof pluginPath !== "string" || !pluginPath.trim()) {
+    throw new Error("Не указан путь к VST3-плагину");
   }
   if (!path.isAbsolute(pluginPath)) {
-    throw new Error('Путь к VST3-плагину должен быть абсолютным');
+    throw new Error("Путь к VST3-плагину должен быть абсолютным");
   }
-  if (!pluginPath.toLowerCase().endsWith('.vst3')) {
-    throw new Error('Поддерживаются только VST3-плагины (.vst3)');
+  if (!pluginPath.toLowerCase().endsWith(".vst3")) {
+    throw new Error("Поддерживаются только VST3-плагины (.vst3)");
   }
   if (!fs.existsSync(pluginPath)) {
     throw new Error(`VST3-плагин не найден: ${pluginPath}`);
   }
   if (!looksLikeBundle(pluginPath)) {
-    throw new Error('Папка .vst3 не содержит бандл Contents — это не VST3-плагин');
+    throw new Error("Папка .vst3 не содержит бандл Contents — это не VST3-плагин");
   }
 }
 
@@ -58,10 +58,11 @@ function pluginInfo(info) {
 }
 
 function classifyHint(info) {
-  const subs = String(info.subCategories || info.category || '').toLowerCase();
-  if (subs.includes('instrument') || subs.includes('synth') || subs.includes('sampler')) return 'instrument';
-  if (subs.includes('fx') || subs.includes('effect')) return 'effect';
-  return 'unknown';
+  const subs = String(info.subCategories || info.category || "").toLowerCase();
+  if (subs.includes("instrument") || subs.includes("synth") || subs.includes("sampler"))
+    return "instrument";
+  if (subs.includes("fx") || subs.includes("effect")) return "effect";
+  return "unknown";
 }
 
 /**
@@ -74,9 +75,7 @@ function inspectPlugin(pluginPath) {
   const list = Array.isArray(result) ? result : [result];
   // Модуль отдаёт и Audio Module Class, и Component Controller Class.
   // Хосту нужен только аудиомодуль — контроллер не загружается отдельно.
-  return list
-    .filter((info) => info.category === 'Audio Module Class')
-    .map(pluginInfo);
+  return list.filter((info) => info.category === "Audio Module Class").map(pluginInfo);
 }
 
 function createPlugin(request) {
@@ -91,18 +90,25 @@ function createPlugin(request) {
     audioInputs: 8,
     audioOutputs: 8,
     sampleSize: Number(request.sampleSize) === 64 ? 64 : 32,
-    processMode: request.processMode === 'realtime' ? 'realtime'
-      : request.processMode === 'prefetch' ? 'prefetch'
-      : 'offline',
+    processMode:
+      request.processMode === "realtime"
+        ? "realtime"
+        : request.processMode === "prefetch"
+          ? "prefetch"
+          : "offline",
   });
   const plugin = host.load(request.pluginPath);
   const info = plugin.getInfo();
 
-  if (request.classId && info.classId && request.classId.toLowerCase() !== info.classId.toLowerCase()) {
+  if (
+    request.classId &&
+    info.classId &&
+    request.classId.toLowerCase() !== info.classId.toLowerCase()
+  ) {
     plugin.dispose();
     throw new Error(
       `Модуль содержит другой класс VST3 (${info.name}, ${info.classId}). ` +
-      'Выберите плагин из списка заново.',
+        "Выберите плагин из списка заново."
     );
   }
 
@@ -112,7 +118,7 @@ function createPlugin(request) {
 /** Применяет сохранённое состояние, нормализованные параметры и программу/пресет. */
 function applySettings(plugin, request) {
   if (request.state) {
-    const state = Buffer.from(String(request.state), 'base64');
+    const state = Buffer.from(String(request.state), "base64");
     if (state.length > 0) plugin.loadState(state);
   }
 
@@ -127,7 +133,7 @@ function applySettings(plugin, request) {
     }
   }
 
-  if (request.params && typeof request.params === 'object') {
+  if (request.params && typeof request.params === "object") {
     const changes = [];
     for (const [rawId, rawValue] of Object.entries(request.params)) {
       const id = Number(rawId);
@@ -152,14 +158,17 @@ function resolveKind(plugin, info) {
   const hasAudioIn = audioInputs.length > 0;
 
   // Инструмент: есть MIDI-вход и нет аудио-входа (чистый VSTi).
-  if (hasMidiIn && !hasAudioIn) return 'instrument';
+  if (hasMidiIn && !hasAudioIn) return "instrument";
   // Явный инструмент, заявленный в сабкатегориях, даже при наличии аудио-входа.
-  const subs = String(info.subCategories || '').toLowerCase();
-  if (hasMidiIn && (subs.includes('instrument') || subs.includes('synth') || subs.includes('sampler'))) {
-    return 'instrument';
+  const subs = String(info.subCategories || "").toLowerCase();
+  if (
+    hasMidiIn &&
+    (subs.includes("instrument") || subs.includes("synth") || subs.includes("sampler"))
+  ) {
+    return "instrument";
   }
   // Всё остальное — эффект (в т.ч. гибриды с аудио и MIDI-входом).
-  return 'effect';
+  return "effect";
 }
 
 /** Возвращает подпись плагина вместе с определённым типом (effect/instrument). */
@@ -240,7 +249,7 @@ function readPrograms(request) {
       const programCount = listIdToCount.has(listId) ? listIdToCount.get(listId) : 0;
 
       for (let programIndex = 0; programIndex < programCount; programIndex++) {
-        let name = '';
+        let name = "";
         try {
           name = plugin.getProgramName(listId, programIndex);
         } catch {
@@ -284,7 +293,7 @@ function readParameters(request) {
     for (let index = 0; index < count; index++) {
       const info = plugin.getParameterInfo(index);
       let value = 0;
-      let displayValue = '';
+      let displayValue = "";
       try {
         value = plugin.getParameter(info.id);
         displayValue = plugin.formatParameter(info.id, value);
@@ -294,8 +303,8 @@ function readParameters(request) {
       parameters.push({
         id: info.id,
         title: info.title || info.shortTitle || `Параметр ${index + 1}`,
-        shortTitle: info.shortTitle || '',
-        units: info.units || '',
+        shortTitle: info.shortTitle || "",
+        units: info.units || "",
         stepCount: info.stepCount || 0,
         value,
         displayValue,
@@ -327,7 +336,7 @@ function padChannel(channel, length) {
 function scheduleMidi(plugin, events) {
   const sorted = [...events].sort((a, b) => a.offset - b.offset);
   for (const ev of sorted) {
-    if (ev.type === 'noteOn') {
+    if (ev.type === "noteOn") {
       plugin.addMidiEvent({
         type: 1, // MidiEventType.NoteOn
         channel: ev.channel ?? 0,
@@ -335,7 +344,7 @@ function scheduleMidi(plugin, events) {
         velocity: Math.min(1, Math.max(0, ev.velocity ?? 0.8)),
         sampleOffset: ev.offset,
       });
-    } else if (ev.type === 'noteOff') {
+    } else if (ev.type === "noteOff") {
       plugin.addMidiEvent({
         type: 0, // MidiEventType.NoteOff
         channel: ev.channel ?? 0,
@@ -343,7 +352,7 @@ function scheduleMidi(plugin, events) {
         velocity: 0,
         sampleOffset: ev.offset,
       });
-    } else if (ev.type === 'controller') {
+    } else if (ev.type === "controller") {
       plugin.addMidiEvent({
         type: 3, // MidiEventType.Controller
         channel: ev.channel ?? 0,
@@ -351,7 +360,7 @@ function scheduleMidi(plugin, events) {
         controllerValue: Math.min(127, Math.max(0, Math.round(ev.controllerValue * 127))),
         sampleOffset: ev.offset,
       });
-    } else if (ev.type === 'pitchBend') {
+    } else if (ev.type === "pitchBend") {
       plugin.addMidiEvent({
         type: 6, // MidiEventType.PitchBend
         channel: ev.channel ?? 0,
@@ -374,9 +383,9 @@ function processInstrument(request) {
 
     const info = plugin.getInfo();
     const length = Math.max(0, Number(request.length) || 0);
-    if (length <= 0) throw new Error('Пустой буфер инструмента');
+    if (length <= 0) throw new Error("Пустой буфер инструмента");
     if (info.numAudioOutputs === 0) {
-      throw new Error('VST3-модуль не имеет аудиовыхода — это не инструмент');
+      throw new Error("VST3-модуль не имеет аудиовыхода — это не инструмент");
     }
 
     plugin.setActive(true);
@@ -389,25 +398,31 @@ function processInstrument(request) {
     }
 
     const snapshot = plugin.getPluginInfo();
-    const outputBuses = Array.isArray(snapshot.audioOutputBuses) &&
-      snapshot.audioOutputBuses.length > 0
-      ? snapshot.audioOutputBuses.filter((bus) => bus.active !== false)
-      : [{ index: 0, channelCount: 2, active: true }];
+    const outputBuses =
+      Array.isArray(snapshot.audioOutputBuses) && snapshot.audioOutputBuses.length > 0
+        ? snapshot.audioOutputBuses.filter((bus) => bus.active !== false)
+        : [{ index: 0, channelCount: 2, active: true }];
     if (outputBuses.length === 0) {
       outputBuses.push({ index: 0, channelCount: 2, active: true });
     }
-    const mainOutputIndex = Math.max(0, outputBuses.findIndex((b) => Number(b.index) === 0));
-    const busOutputs = outputBuses.map((bus) => Array.from(
-      { length: Math.max(1, Number(bus.channelCount) || 2) },
-      () => new Float32Array(length),
-    ));
+    const mainOutputIndex = Math.max(
+      0,
+      outputBuses.findIndex((b) => Number(b.index) === 0)
+    );
+    const busOutputs = outputBuses.map((bus) =>
+      Array.from(
+        { length: Math.max(1, Number(bus.channelCount) || 2) },
+        () => new Float32Array(length)
+      )
+    );
 
     // Входы инструмента — тишина (или событийные шины, события кладутся отдельно).
     // Аудио-входа у чистого VSTi нет.
     const audioInCount = Math.max(0, info.numAudioInputs);
-    const busInputs = audioInCount > 0
-      ? [Array.from({ length: Math.min(2, audioInCount) }, () => new Float32Array(length))]
-      : [];
+    const busInputs =
+      audioInCount > 0
+        ? [Array.from({ length: Math.min(2, audioInCount) }, () => new Float32Array(length))]
+        : [];
 
     // MIDI-события распределяются по блокам.
     const events = Array.isArray(request.events) ? request.events : [];
@@ -415,14 +430,17 @@ function processInstrument(request) {
       const count = Math.min(BLOCK_SIZE, length - offset);
       const blockEvents = events.filter((e) => e.offset >= offset && e.offset < offset + count);
       if (blockEvents.length > 0) {
-        scheduleMidi(plugin, blockEvents.map((e) => ({ ...e, offset: e.offset - offset })));
+        scheduleMidi(
+          plugin,
+          blockEvents.map((e) => ({ ...e, offset: e.offset - offset }))
+        );
       }
 
       const inputs = busInputs.map((channels) =>
-        channels.map((channel) => channel.subarray(offset, offset + count)),
+        channels.map((channel) => channel.subarray(offset, offset + count))
       );
       const outputs = busOutputs.map((channels) =>
-        channels.map((channel) => channel.subarray(offset, offset + count)),
+        channels.map((channel) => channel.subarray(offset, offset + count))
       );
       plugin.process({ inputs, outputs, numSamples: count });
       plugin.clearEvents();
@@ -464,17 +482,19 @@ function processAudio(request) {
 
     const info = plugin.getInfo();
     if (info.numAudioInputs === 0) {
-      throw new Error('У этого плагина нет аудиовхода — похоже, это инструмент; используйте инструментальную дорожку');
+      throw new Error(
+        "У этого плагина нет аудиовхода — похоже, это инструмент; используйте инструментальную дорожку"
+      );
     }
     if (info.numAudioOutputs === 0) {
-      throw new Error('У VST3-плагина нет аудиовыхода');
+      throw new Error("У VST3-плагина нет аудиовыхода");
     }
 
     const input = Array.isArray(request.channels) ? request.channels : [];
     const left = toFloat32(input[0]);
     const right = toFloat32(input[1]);
     const length = Math.max(left.length, right.length);
-    if (length === 0) throw new Error('Пустой аудиобуфер');
+    if (length === 0) throw new Error("Пустой аудиобуфер");
 
     const inL = padChannel(left, length);
     const inR = padChannel(right, length);
@@ -489,21 +509,43 @@ function processAudio(request) {
     }
 
     const snapshot = plugin.getPluginInfo();
-    const inputBuses = Array.isArray(snapshot.audioInputBuses) && snapshot.audioInputBuses.length > 0
-      ? snapshot.audioInputBuses.filter((bus) => bus.active !== false)
-      : [{ index: 0, channelCount: Math.max(1, Math.min(2, info.numAudioInputs)), active: true }];
-    const outputBuses = Array.isArray(snapshot.audioOutputBuses) && snapshot.audioOutputBuses.length > 0
-      ? snapshot.audioOutputBuses.filter((bus) => bus.active !== false)
-      : [{ index: 0, channelCount: Math.max(1, Math.min(2, info.numAudioOutputs)), active: true }];
+    const inputBuses =
+      Array.isArray(snapshot.audioInputBuses) && snapshot.audioInputBuses.length > 0
+        ? snapshot.audioInputBuses.filter((bus) => bus.active !== false)
+        : [{ index: 0, channelCount: Math.max(1, Math.min(2, info.numAudioInputs)), active: true }];
+    const outputBuses =
+      Array.isArray(snapshot.audioOutputBuses) && snapshot.audioOutputBuses.length > 0
+        ? snapshot.audioOutputBuses.filter((bus) => bus.active !== false)
+        : [
+            {
+              index: 0,
+              channelCount: Math.max(1, Math.min(2, info.numAudioOutputs)),
+              active: true,
+            },
+          ];
     if (inputBuses.length === 0) {
-      inputBuses.push({ index: 0, channelCount: Math.max(1, Math.min(2, info.numAudioInputs)), active: true });
+      inputBuses.push({
+        index: 0,
+        channelCount: Math.max(1, Math.min(2, info.numAudioInputs)),
+        active: true,
+      });
     }
     if (outputBuses.length === 0) {
-      outputBuses.push({ index: 0, channelCount: Math.max(1, Math.min(2, info.numAudioOutputs)), active: true });
+      outputBuses.push({
+        index: 0,
+        channelCount: Math.max(1, Math.min(2, info.numAudioOutputs)),
+        active: true,
+      });
     }
 
-    const mainInputIndex = Math.max(0, inputBuses.findIndex((bus) => Number(bus.index) === 0));
-    const mainOutputIndex = Math.max(0, outputBuses.findIndex((bus) => Number(bus.index) === 0));
+    const mainInputIndex = Math.max(
+      0,
+      inputBuses.findIndex((bus) => Number(bus.index) === 0)
+    );
+    const mainOutputIndex = Math.max(
+      0,
+      outputBuses.findIndex((bus) => Number(bus.index) === 0)
+    );
     const mainInputBus = inputBuses[mainInputIndex] || inputBuses[0];
     const monoInput = Number(mainInputBus.channelCount) === 1;
     const monoMix = monoInput ? new Float32Array(length) : null;
@@ -537,10 +579,10 @@ function processAudio(request) {
     for (let offset = 0; offset < length; offset += BLOCK_SIZE) {
       const count = Math.min(BLOCK_SIZE, length - offset);
       const inputs = busInputs.map((channels) =>
-        channels.map((channel) => channel.subarray(offset, offset + count)),
+        channels.map((channel) => channel.subarray(offset, offset + count))
       );
       const outputs = busOutputs.map((channels) =>
-        channels.map((channel) => channel.subarray(offset, offset + count)),
+        channels.map((channel) => channel.subarray(offset, offset + count))
       );
       plugin.process({ inputs, outputs, numSamples: count });
     }
@@ -589,7 +631,7 @@ function readState(request) {
       // См. readParameters.
     }
     const state = plugin.saveState();
-    return { ok: true, state: state.toString('base64') };
+    return { ok: true, state: state.toString("base64") };
   } catch (error) {
     return { ok: false, error: errorMessage(error) };
   } finally {

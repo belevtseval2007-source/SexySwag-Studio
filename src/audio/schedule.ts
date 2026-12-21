@@ -1,7 +1,7 @@
-import type { Project, Pattern, Track, AutomationPoint } from '../types';
-import { triggerDrum, click } from './drums';
-import { playNote } from './synth';
-import { playSample, getBuffer } from './sampler';
+import type { Project, Pattern, Track, AutomationPoint, TrackEffects } from "../types";
+import { triggerDrum, click } from "./drums";
+import { playNote } from "./synth";
+import { playSample, getBuffer } from "./sampler";
 
 export const STEPS_PER_BEAT = 4;
 
@@ -14,7 +14,11 @@ export function isAudible(track: Track, tracks: Track[]): boolean {
   return !track.mute && (!anySolo || track.solo);
 }
 
-function getAutomatedValue(points: AutomationPoint[] | undefined, step: number, fallback: number): number {
+function getAutomatedValue(
+  points: AutomationPoint[] | undefined,
+  step: number,
+  fallback: number
+): number {
   if (!points || points.length === 0) return fallback;
   const sorted = [...points].sort((a, b) => a.step - b.step);
   if (step <= sorted[0].step) return sorted[0].value;
@@ -32,15 +36,15 @@ function getAutomatedValue(points: AutomationPoint[] | undefined, step: number, 
 }
 
 /**
- * Создаёт цепочку узлов для дорожки. 
+ * Создаёт цепочку узлов для дорожки.
  * Включает в себя: громкость, панораму и "посылы" (sends) на шины эффектов.
  */
 function voiceChain(
-  ctx: BaseAudioContext, 
-  dest: AudioNode, 
-  volume: number, 
+  ctx: BaseAudioContext,
+  dest: AudioNode,
+  volume: number,
   pan: number,
-  trackEffects: any,
+  trackEffects: TrackEffects,
   reverbBus?: AudioNode,
   delayBus?: AudioNode
 ) {
@@ -75,9 +79,9 @@ function voiceChain(
 
   return {
     input: gain as AudioNode,
-    dispose() { 
-      gain.disconnect(); 
-      if (tail !== gain) tail.disconnect(); 
+    dispose() {
+      gain.disconnect();
+      if (tail !== gain) tail.disconnect();
     },
   };
 }
@@ -91,7 +95,7 @@ export function scheduleStep(
   time: number,
   metronome: boolean,
   reverbBus?: AudioNode,
-  delayBus?: AudioNode,
+  delayBus?: AudioNode
 ): number {
   const sd = stepDuration(project.bpm);
   const swingOffset = step % 2 === 1 ? project.swing * sd : 0;
@@ -107,16 +111,16 @@ export function scheduleStep(
     const autoVol = getAutomatedValue(track.automation?.volume, step, track.volume);
     const currentPan = (track.pan + 1) / 2;
     const autoPanNorm = getAutomatedValue(track.automation?.pan, step, currentPan);
-    const autoPan = autoPanNorm * 2 - 1; 
+    const autoPan = autoPanNorm * 2 - 1;
 
-    if (track.kind === 'drum') {
+    if (track.kind === "drum") {
       if (!track.steps[step]) continue;
       const chain = voiceChain(ctx, dest, autoVol, autoPan, track.effects, reverbBus, delayBus);
       triggerDrum(ctx, chain.input, track.voice, at, 1, () => chain.dispose());
       continue;
     }
 
-    if (track.kind === 'sampler') {
+    if (track.kind === "sampler") {
       const buffer = getBuffer(track.sampleId);
       if (!buffer) continue;
 
@@ -135,7 +139,16 @@ export function scheduleStep(
     for (const note of track.notes) {
       if (note.step !== step) continue;
       const chain = voiceChain(ctx, dest, autoVol, autoPan, track.effects, reverbBus, delayBus);
-      playNote(ctx, chain.input, modifiedParams, note.pitch, at, note.length * sd, note.velocity, () => chain.dispose());
+      playNote(
+        ctx,
+        chain.input,
+        modifiedParams,
+        note.pitch,
+        at,
+        note.length * sd,
+        note.velocity,
+        () => chain.dispose()
+      );
     }
   }
   return swingOffset;

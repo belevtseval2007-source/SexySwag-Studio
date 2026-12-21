@@ -1,5 +1,5 @@
 // Синтез ударных на чистом Web Audio API: никаких сэмплов, всё генерируется на лету.
-import type { DrumVoice } from '../types';
+import type { DrumVoice } from "../types";
 
 const noiseCache = new WeakMap<BaseAudioContext, AudioBuffer>();
 
@@ -25,31 +25,31 @@ export function triggerDrum(
   voice: DrumVoice,
   time: number,
   velocity: number,
-  onDone: () => void,
+  onDone: () => void
 ): void {
   switch (voice) {
-    case 'kick':
+    case "kick":
       kick(ctx, input, time, velocity, onDone);
       break;
-    case 'snare':
+    case "snare":
       snare(ctx, input, time, velocity, onDone);
       break;
-    case 'clap':
+    case "clap":
       clap(ctx, input, time, velocity, onDone);
       break;
-    case 'hihat':
+    case "hihat":
       hat(ctx, input, time, velocity, 0.05, onDone);
       break;
-    case 'openhat':
+    case "openhat":
       hat(ctx, input, time, velocity, 0.35, onDone);
       break;
-    case 'tom':
+    case "tom":
       tom(ctx, input, time, velocity, onDone);
       break;
-    case 'rim':
+    case "rim":
       rim(ctx, input, time, velocity, onDone);
       break;
-    case 'cowbell':
+    case "cowbell":
       cowbell(ctx, input, time, velocity, onDone);
       break;
   }
@@ -66,7 +66,7 @@ function pitchDrop(
   dropTime: number,
   peak: number,
   decay: number,
-  onDone: () => void,
+  onDone: () => void
 ): void {
   const osc = ctx.createOscillator();
   const gain = ctx.createGain();
@@ -83,44 +83,96 @@ function pitchDrop(
   osc.stop(time + decay + 0.02);
 }
 
-function kick(ctx: BaseAudioContext, input: AudioNode, time: number, vel: number, onDone: () => void): void {
-  pitchDrop(ctx, input, time, 'sine', 160, 45, 0.09, 1.1 * vel, 0.42, onDone);
+function kick(
+  ctx: BaseAudioContext,
+  input: AudioNode,
+  time: number,
+  vel: number,
+  onDone: () => void
+): void {
+  pitchDrop(ctx, input, time, "sine", 160, 45, 0.09, 1.1 * vel, 0.42, onDone);
   // Короткий щелчок для атаки.
-  noise(ctx, input, time, vel * 0.35, 0.012, 3000, 'highpass', onDone);
+  noise(ctx, input, time, vel * 0.35, 0.012, 3000, "highpass", onDone);
 }
 
-function tom(ctx: BaseAudioContext, input: AudioNode, time: number, vel: number, onDone: () => void): void {
-  pitchDrop(ctx, input, time, 'sine', 220, 90, 0.18, 0.8 * vel, 0.35, onDone);
+function tom(
+  ctx: BaseAudioContext,
+  input: AudioNode,
+  time: number,
+  vel: number,
+  onDone: () => void
+): void {
+  pitchDrop(ctx, input, time, "sine", 220, 90, 0.18, 0.8 * vel, 0.35, onDone);
 }
 
-function snare(ctx: BaseAudioContext, input: AudioNode, time: number, vel: number, onDone: () => void): void {
-  noise(ctx, input, time, 0.75 * vel, 0.18, 1600, 'highpass', onDone);
-  pitchDrop(ctx, input, time, 'triangle', 260, 180, 0.08, 0.45 * vel, 0.12, onDone);
+function snare(
+  ctx: BaseAudioContext,
+  input: AudioNode,
+  time: number,
+  vel: number,
+  onDone: () => void
+): void {
+  noise(ctx, input, time, 0.75 * vel, 0.18, 1600, "highpass", onDone);
+  pitchDrop(ctx, input, time, "triangle", 260, 180, 0.08, 0.45 * vel, 0.12, onDone);
 }
 
-function clap(ctx: BaseAudioContext, input: AudioNode, time: number, vel: number, onDone: () => void): void {
+function clap(
+  ctx: BaseAudioContext,
+  input: AudioNode,
+  time: number,
+  vel: number,
+  onDone: () => void
+): void {
   // Три коротких импульса с раской дают характерный «хлопающий» хвост.
   [0, 0.011, 0.023].forEach((offset, index) => {
-    noise(ctx, input, time + offset, (0.55 - index * 0.1) * vel, index === 2 ? 0.16 : 0.03, 1200, 'bandpass', onDone);
+    noise(
+      ctx,
+      input,
+      time + offset,
+      (0.55 - index * 0.1) * vel,
+      index === 2 ? 0.16 : 0.03,
+      1200,
+      "bandpass",
+      onDone
+    );
   });
 }
 
-function hat(ctx: BaseAudioContext, input: AudioNode, time: number, vel: number, decay: number, onDone: () => void): void {
-  noise(ctx, input, time, 0.4 * vel, decay, 7500, 'highpass', onDone);
+function hat(
+  ctx: BaseAudioContext,
+  input: AudioNode,
+  time: number,
+  vel: number,
+  decay: number,
+  onDone: () => void
+): void {
+  noise(ctx, input, time, 0.4 * vel, decay, 7500, "highpass", onDone);
 }
 
-function rim(ctx: BaseAudioContext, input: AudioNode, time: number, vel: number, onDone: () => void): void {
-  noise(ctx, input, time, 0.5 * vel, 0.03, 2400, 'bandpass', onDone);
-  pitchDrop(ctx, input, time, 'square', 480, 420, 0.01, 0.25 * vel, 0.03, onDone);
+function rim(
+  ctx: BaseAudioContext,
+  input: AudioNode,
+  time: number,
+  vel: number,
+  onDone: () => void
+): void {
+  noise(ctx, input, time, 0.5 * vel, 0.03, 2400, "bandpass", onDone);
+  pitchDrop(ctx, input, time, "square", 480, 420, 0.01, 0.25 * vel, 0.03, onDone);
 }
 
-function cowbell(ctx: BaseAudioContext, input: AudioNode, time: number, vel: number, onDone: () => void): void {
+function cowbell(
+  ctx: BaseAudioContext,
+  input: AudioNode,
+  time: number,
+  vel: number,
+  onDone: () => void
+): void {
   const gain = ctx.createGain();
   gain.gain.setValueAtTime(0.0001, time);
   gain.gain.exponentialRampToValueAtTime(0.45 * vel, time + 0.002);
   gain.gain.exponentialRampToValueAtTime(0.0001, time + 0.3);
   const filter = ctx.createBiquadFilter();
-  filter.type = 'bandpass';
+  filter.type = "bandpass";
   filter.frequency.value = 2600;
   filter.Q.value = 1.6;
   gain.connect(filter);
@@ -138,7 +190,7 @@ function cowbell(ctx: BaseAudioContext, input: AudioNode, time: number, vel: num
 
   [540, 800].forEach((freq) => {
     const osc = ctx.createOscillator();
-    osc.type = 'square';
+    osc.type = "square";
     osc.frequency.value = freq;
     osc.connect(gain);
     osc.onended = done;
@@ -156,7 +208,7 @@ function noise(
   decay: number,
   frequency: number,
   type: BiquadFilterType,
-  onDone: () => void,
+  onDone: () => void
 ): void {
   const source = ctx.createBufferSource();
   source.buffer = noiseBuffer(ctx);
@@ -186,6 +238,23 @@ function noise(
 }
 
 /** Клик метронома: акцент выше по тону. */
-export function click(ctx: BaseAudioContext, input: AudioNode, time: number, accent: boolean, onDone: () => void): void {
-  pitchDrop(ctx, input, time, 'square', accent ? 1800 : 1100, accent ? 1600 : 1000, 0.01, accent ? 0.3 : 0.18, 0.045, onDone);
+export function click(
+  ctx: BaseAudioContext,
+  input: AudioNode,
+  time: number,
+  accent: boolean,
+  onDone: () => void
+): void {
+  pitchDrop(
+    ctx,
+    input,
+    time,
+    "square",
+    accent ? 1800 : 1100,
+    accent ? 1600 : 1000,
+    0.01,
+    accent ? 0.3 : 0.18,
+    0.045,
+    onDone
+  );
 }

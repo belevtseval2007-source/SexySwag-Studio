@@ -1,6 +1,6 @@
 // Голос синтезатора: два осциллятора, фильтр низких частот и ADSR-огибающая.
-import type { SynthParams } from '../types';
-import { midiToFreq } from '../types';
+import type { SynthParams } from "../types";
+import { midiToFreq } from "../types";
 
 /**
  * Играет одну ноту. Возвращает момент времени, после которого звучание гарантированно стихло,
@@ -14,13 +14,13 @@ export function playNote(
   time: number,
   duration: number,
   velocity: number,
-  onDone: () => void,
+  onDone: () => void
 ): number {
   const freq = midiToFreq(midi + params.octave * 12);
   const peak = Math.max(0.001, 0.28 * velocity);
 
   const filter = ctx.createBiquadFilter();
-  filter.type = 'lowpass';
+  filter.type = "lowpass";
   filter.frequency.value = params.cutoff;
   filter.Q.value = params.resonance;
 

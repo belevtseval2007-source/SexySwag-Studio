@@ -1,0 +1,14 @@
+node_modules
+dist
+release
+.gigatool
+.vite
+package-lock.json
+*.min.js
+*.min.css
+*.swagjson
+*.swagzip
+*.wav
+*.log
+README.md
+ROADMAP.md
