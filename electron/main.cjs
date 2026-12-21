@@ -35,6 +35,7 @@ function createWindow() {
     backgroundColor: "#0f1116",
     show: false,
     title: "Sexyswag Studio",
+    icon: process.platform === "win32" ? path.join(__dirname, "icon.ico") : undefined,
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
       contextIsolation: true,
@@ -316,6 +317,40 @@ ipcMain.handle("vst:state", async (_event, request) => {
 ipcMain.handle("vst:process", async (_event, request) => {
   try {
     return await vstService.processAudio(request || {});
+  } catch (error) {
+    return { ok: false, error: String(error) };
+  }
+});
+
+// --- Realtime-стриминг: постоянные сессии и аудиоблоки ---
+
+ipcMain.handle("vst:streamOpen", async (_event, request) => {
+  try {
+    return await vstService.openStream(request || {});
+  } catch (error) {
+    return { ok: false, error: String(error) };
+  }
+});
+
+ipcMain.handle("vst:streamProcess", async (_event, request) => {
+  try {
+    return await vstService.processStream(request || {});
+  } catch (error) {
+    return { ok: false, error: String(error) };
+  }
+});
+
+ipcMain.handle("vst:streamConfigure", async (_event, request) => {
+  try {
+    return await vstService.configureStream(request || {});
+  } catch (error) {
+    return { ok: false, error: String(error) };
+  }
+});
+
+ipcMain.handle("vst:streamClose", async (_event, request) => {
+  try {
+    return await vstService.closeStream(request || {});
   } catch (error) {
     return { ok: false, error: String(error) };
   }

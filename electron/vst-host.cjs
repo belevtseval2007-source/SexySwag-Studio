@@ -618,6 +618,274 @@ function processAudio(request) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Realtime-стриминг: постоянная сессия плагина и обработка аудиоблоков
+// ---------------------------------------------------------------------------
+
+const streams = new Map();
+let nextStreamId = 1;
+
+function safeLatency(plugin) {
+  try {
+    return plugin.getLatency() || 0;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Открывает постоянную сессию плагина (realtime-режим) и держит его активным
+ * между блоками. Аудио приходит и уходит через processStream().
+ * request: { pluginPath, classId, sampleRate, state?, params?, program?,
+ *            mode?: 'effect'|'instrument', blockSize? }
+ */
+function openStream(request) {
+  let plugin = null;
+  let stored = false;
+  try {
+    const openRequest = { ...(request || {}), processMode: "realtime" };
+    ({ plugin } = createPlugin(openRequest));
+    const info = plugin.getInfo();
+    if (info.numAudioOutputs === 0) {
+      throw new Error("У VST3-плагина нет аудиовыхода");
+    }
+
+    const sessionKind =
+      request && (request.mode === "effect" || request.mode === "instrument")
+        ? request.mode
+        : resolveKind(plugin, info);
+
+    if (sessionKind === "effect" && info.numAudioInputs === 0) {
+      throw new Error(
+        "У этого плагина нет аудиовхода — похоже, это инструмент; используйте инструментальную дорожку"
+      );
+    }
+
+    plugin.setActive(true);
+    plugin.setProcessing(true);
+    applySettings(plugin, request);
+    try {
+      plugin.process({ numSamples: 0 });
+    } catch {
+      // flush-блок не обязателен.
+    }
+
+    const blockSize = Math.max(
+      1,
+      Math.min(BLOCK_SIZE, Math.round(Number(request && request.blockSize)) || BLOCK_SIZE)
+    );
+    const snapshot = plugin.getPluginInfo();
+
+    let inputBuses =
+      Array.isArray(snapshot.audioInputBuses) && snapshot.audioInputBuses.length > 0
+        ? snapshot.audioInputBuses.filter((bus) => bus.active !== false)
+        : [];
+    let outputBuses =
+      Array.isArray(snapshot.audioOutputBuses) && snapshot.audioOutputBuses.length > 0
+        ? snapshot.audioOutputBuses.filter((bus) => bus.active !== false)
+        : [];
+
+    if (inputBuses.length === 0 && sessionKind === "effect") {
+      inputBuses = [
+        {
+          index: 0,
+          channelCount: Math.max(1, Math.min(2, info.numAudioInputs)),
+          active: true,
+        },
+      ];
+    }
+    if (outputBuses.length === 0) {
+      outputBuses = [
+        { index: 0, channelCount: Math.max(1, Math.min(2, info.numAudioOutputs)), active: true },
+      ];
+    }
+
+    const mainInputIndex = Math.max(
+      0,
+      inputBuses.findIndex((bus) => Number(bus.index) === 0)
+    );
+    const mainOutputIndex = Math.max(
+      0,
+      outputBuses.findIndex((bus) => Number(bus.index) === 0)
+    );
+    const mainInputBus = inputBuses[mainInputIndex];
+    const monoInput = mainInputBus ? Number(mainInputBus.channelCount) === 1 : false;
+
+    const busInputs = inputBuses.map((bus) => {
+      const channels = Math.max(1, Number(bus.channelCount) || 1);
+      return Array.from({ length: channels }, () => new Float32Array(blockSize));
+    });
+    const busOutputs = outputBuses.map((bus) => {
+      const channels = Math.max(1, Number(bus.channelCount) || 1);
+      return Array.from({ length: channels }, () => new Float32Array(blockSize));
+    });
+
+    const streamId = nextStreamId++;
+    const latencySamples = safeLatency(plugin);
+    streams.set(streamId, {
+      plugin,
+      info,
+      kind: sessionKind,
+      blockSize,
+      busInputs,
+      busOutputs,
+      mainInputIndex,
+      mainOutputIndex,
+      monoInput,
+      latencySamples,
+    });
+    stored = true;
+
+    return {
+      ok: true,
+      streamId,
+      kind: sessionKind,
+      blockSize,
+      latencySamples,
+      numAudioInputs: info.numAudioInputs,
+      numAudioOutputs: info.numAudioOutputs,
+      numMidiInputs: info.numMidiInputs,
+    };
+  } catch (error) {
+    if (plugin && !stored) plugin.dispose();
+    return { ok: false, error: errorMessage(error) };
+  }
+}
+
+/**
+ * Обрабатывает один аудиоблок в открытой сессии.
+ * request: { streamId, numSamples, channels?: [L,R], events?: [{type, note, velocity,
+ *            channel, sampleOffset}] }
+ * Возвращает { ok, channels: [L,R] } длиной numSamples.
+ */
+function processStream(request) {
+  const entry = streams.get(Number(request && request.streamId));
+  if (!entry) {
+    return { ok: false, error: "VST-поток не открыт (возможно, хост был перезапущен)" };
+  }
+  try {
+    const count = Math.max(
+      0,
+      Math.min(
+        entry.blockSize,
+        Math.round(Number(request && request.numSamples)) || entry.blockSize
+      )
+    );
+    if (count <= 0) return { ok: false, error: "Пустой аудиоблок" };
+
+    const channels = Array.isArray(request.channels) ? request.channels : [];
+    const inL = channels[0] ? toFloat32(channels[0]) : null;
+    const inR = channels[1] ? toFloat32(channels[1]) : inL;
+
+    for (let busIndex = 0; busIndex < entry.busInputs.length; busIndex++) {
+      const bus = entry.busInputs[busIndex];
+      for (let ch = 0; ch < bus.length; ch++) {
+        const buf = bus[ch];
+        buf.fill(0, 0, count);
+        if (!inL || busIndex !== entry.mainInputIndex) continue;
+        if (entry.monoInput) {
+          if (ch === 0) {
+            for (let i = 0; i < count; i++) {
+              const a = inL[i] ?? 0;
+              const b = inR ? (inR[i] ?? a) : a;
+              buf[i] = (a + b) * 0.5;
+            }
+          }
+        } else if (ch === 0) {
+          buf.set(inL.subarray(0, Math.min(inL.length, count)), 0);
+        } else if (ch === 1) {
+          const src = inR ?? inL;
+          buf.set(src.subarray(0, Math.min(src.length, count)), 0);
+        }
+      }
+    }
+
+    const events = Array.isArray(request.events) ? request.events : [];
+    if (events.length > 0) {
+      scheduleMidi(
+        entry.plugin,
+        events.map((ev) => ({
+          ...ev,
+          offset: Math.max(
+            0,
+            Math.min(count - 1, Math.round(Number(ev.sampleOffset ?? ev.offset) || 0))
+          ),
+        }))
+      );
+    }
+
+    for (const bus of entry.busOutputs) {
+      for (const ch of bus) ch.fill(0, 0, count);
+    }
+
+    const inputs = entry.busInputs.map((bus) => bus.map((channel) => channel.subarray(0, count)));
+    const outputs = entry.busOutputs.map((bus) => bus.map((channel) => channel.subarray(0, count)));
+    entry.plugin.process({ inputs, outputs, numSamples: count });
+    entry.plugin.clearEvents();
+
+    const mainOutput = entry.busOutputs[entry.mainOutputIndex] || entry.busOutputs[0] || [];
+    const outL = new Float32Array(count);
+    const outR = new Float32Array(count);
+    if (mainOutput[0]) outL.set(mainOutput[0].subarray(0, count));
+    if (mainOutput[1]) outR.set(mainOutput[1].subarray(0, count));
+    else outR.set(outL);
+
+    return { ok: true, channels: [outL, outR] };
+  } catch (error) {
+    // Плагин мог перейти в faulted-состояние — закрываем сессию.
+    streams.delete(Number(request.streamId));
+    try {
+      entry.plugin.dispose();
+    } catch {
+      // Ничего.
+    }
+    return { ok: false, error: errorMessage(error) };
+  }
+}
+
+/** Меняет параметры/пресет уже открытого потока без перезагрузки плагина. */
+function configureStream(request) {
+  const entry = streams.get(Number(request && request.streamId));
+  if (!entry) return { ok: false, error: "VST-поток не открыт" };
+  try {
+    const program = request.program;
+    if (program && Number.isInteger(program.unitId) && Number.isInteger(program.programIndex)) {
+      try {
+        entry.plugin.selectProgram(Number(program.unitId), Number(program.programIndex));
+      } catch {
+        // Плагин без IUnitInfo — игнорируем.
+      }
+    }
+    if (request.params && typeof request.params === "object") {
+      const changes = [];
+      for (const [rawId, rawValue] of Object.entries(request.params)) {
+        const id = Number(rawId);
+        const value = Number(rawValue);
+        if (!Number.isFinite(id) || !Number.isFinite(value)) continue;
+        changes.push({ id, value: Math.min(1, Math.max(0, value)) });
+      }
+      if (changes.length > 0) entry.plugin.setParameters(changes);
+    }
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: errorMessage(error) };
+  }
+}
+
+/** Закрывает сессию и освобождает плагин. */
+function closeStream(request) {
+  const id = Number(request && request.streamId);
+  const entry = streams.get(id);
+  if (!entry) return { ok: true };
+  streams.delete(id);
+  try {
+    entry.plugin.dispose();
+  } catch {
+    // Уже освобождён.
+  }
+  return { ok: true };
+}
+
 function readState(request) {
   let plugin = null;
   try {
@@ -647,4 +915,8 @@ module.exports = {
   readState,
   processAudio,
   processInstrument,
+  openStream,
+  processStream,
+  configureStream,
+  closeStream,
 };

@@ -40,6 +40,18 @@ function handle(message) {
       case "instrument":
         result = vst.processInstrument(payload || {});
         break;
+      case "stream-open":
+        result = vst.openStream(payload || {});
+        break;
+      case "stream-process":
+        result = vst.processStream(payload || {});
+        break;
+      case "stream-configure":
+        result = vst.configureStream(payload || {});
+        break;
+      case "stream-close":
+        result = vst.closeStream(payload || {});
+        break;
       default:
         throw new Error(`Неизвестное действие VST-хоста: ${String(action)}`);
     }

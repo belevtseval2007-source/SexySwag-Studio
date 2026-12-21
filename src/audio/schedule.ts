@@ -1,4 +1,4 @@
-import type { Project, Pattern, Track, AutomationPoint, TrackEffects } from "../types";
+import type { Project, Pattern, Track, AutomationPoint, TrackEffects, Note } from "../types";
 import { triggerDrum, click } from "./drums";
 import { playNote } from "./synth";
 import { playSample, getBuffer } from "./sampler";
@@ -14,7 +14,7 @@ export function isAudible(track: Track, tracks: Track[]): boolean {
   return !track.mute && (!anySolo || track.solo);
 }
 
-function getAutomatedValue(
+export function getAutomatedValue(
   points: AutomationPoint[] | undefined,
   step: number,
   fallback: number
@@ -36,8 +36,26 @@ function getAutomatedValue(
 }
 
 /**
+ * Хуки live-воспроизведения (не используются при офлайн-рендере).
+ * Позволяют направить сухой сигнал дорожки в VST-поток и планировать MIDI
+ * события VSTi-инструментов вместо встроенного синтезатора.
+ */
+export interface LiveScheduleHooks {
+  /** trackId → вход VST-потока (эффект на дорожке). */
+  vstTargets?: Map<string, AudioNode>;
+  /** Дорожки с активным VSTi-потоком (озвучиваются MIDI-событиями). */
+  vstInstruments?: Set<string>;
+  /** Планирование MIDI-ноты для VSTi: время at и длительность в секундах. */
+  onVstNote?: (track: Track, note: Note, at: number, duration: number) => void;
+  /** Обновление громкости/панорамы выходной шины VSTi-дорожки на шаге. */
+  onVstInstrumentStep?: (track: Track, at: number, volume: number, pan: number) => void;
+}
+
+/**
  * Создаёт цепочку узлов для дорожки.
  * Включает в себя: громкость, панораму и "посылы" (sends) на шины эффектов.
+ * Если передан vstTarget — сухой сигнал уходит во вход VST-потока (посылки
+ * тогда строятся уже после плагина, в движке).
  */
 function voiceChain(
   ctx: BaseAudioContext,
@@ -46,7 +64,8 @@ function voiceChain(
   pan: number,
   trackEffects: TrackEffects,
   reverbBus?: AudioNode,
-  delayBus?: AudioNode
+  delayBus?: AudioNode,
+  vstTarget?: AudioNode
 ) {
   const gain = ctx.createGain();
   gain.gain.value = volume;
@@ -59,22 +78,26 @@ function voiceChain(
     tail = panner;
   }
 
-  // Сухой сигнал (напрямую в мастер)
-  tail.connect(dest);
+  if (vstTarget) {
+    tail.connect(vstTarget);
+  } else {
+    // Сухой сигнал (напрямую в мастер)
+    tail.connect(dest);
 
-  // Посылы на эффекты (параллельно)
-  if (trackEffects?.reverb?.enabled && reverbBus && trackEffects.reverb.mix > 0) {
-    const send = ctx.createGain();
-    send.gain.value = trackEffects.reverb.mix;
-    tail.connect(send);
-    send.connect(reverbBus);
-  }
+    // Посылы на эффекты (параллельно)
+    if (trackEffects?.reverb?.enabled && reverbBus && trackEffects.reverb.mix > 0) {
+      const send = ctx.createGain();
+      send.gain.value = trackEffects.reverb.mix;
+      tail.connect(send);
+      send.connect(reverbBus);
+    }
 
-  if (trackEffects?.delay?.enabled && delayBus && trackEffects.delay.mix > 0) {
-    const send = ctx.createGain();
-    send.gain.value = trackEffects.delay.mix;
-    tail.connect(send);
-    send.connect(delayBus);
+    if (trackEffects?.delay?.enabled && delayBus && trackEffects.delay.mix > 0) {
+      const send = ctx.createGain();
+      send.gain.value = trackEffects.delay.mix;
+      tail.connect(send);
+      send.connect(delayBus);
+    }
   }
 
   return {
@@ -95,7 +118,8 @@ export function scheduleStep(
   time: number,
   metronome: boolean,
   reverbBus?: AudioNode,
-  delayBus?: AudioNode
+  delayBus?: AudioNode,
+  live?: LiveScheduleHooks
 ): number {
   const sd = stepDuration(project.bpm);
   const swingOffset = step % 2 === 1 ? project.swing * sd : 0;
@@ -113,9 +137,30 @@ export function scheduleStep(
     const autoPanNorm = getAutomatedValue(track.automation?.pan, step, currentPan);
     const autoPan = autoPanNorm * 2 - 1;
 
+    // VSTi-инструмент: ноты уходят в плагин как MIDI-события, без Web Audio-синтеза.
+    if (live?.vstInstruments?.has(track.id) && "notes" in track) {
+      live.onVstInstrumentStep?.(track, at, autoVol, autoPan);
+      for (const note of track.notes) {
+        if (note.step !== step) continue;
+        live.onVstNote?.(track, note, at, note.length * sd);
+      }
+      continue;
+    }
+
+    const vstTarget = live?.vstTargets?.get(track.id);
+
     if (track.kind === "drum") {
       if (!track.steps[step]) continue;
-      const chain = voiceChain(ctx, dest, autoVol, autoPan, track.effects, reverbBus, delayBus);
+      const chain = voiceChain(
+        ctx,
+        dest,
+        autoVol,
+        autoPan,
+        track.effects,
+        reverbBus,
+        delayBus,
+        vstTarget
+      );
       triggerDrum(ctx, chain.input, track.voice, at, 1, () => chain.dispose());
       continue;
     }
@@ -126,7 +171,16 @@ export function scheduleStep(
 
       for (const note of track.notes) {
         if (note.step !== step) continue;
-        const chain = voiceChain(ctx, dest, autoVol, autoPan, track.effects, reverbBus, delayBus);
+        const chain = voiceChain(
+          ctx,
+          dest,
+          autoVol,
+          autoPan,
+          track.effects,
+          reverbBus,
+          delayBus,
+          vstTarget
+        );
         playSample(ctx, chain.input, buffer, at, note.pitch, note.velocity, () => chain.dispose());
       }
       continue;
@@ -138,7 +192,16 @@ export function scheduleStep(
 
     for (const note of track.notes) {
       if (note.step !== step) continue;
-      const chain = voiceChain(ctx, dest, autoVol, autoPan, track.effects, reverbBus, delayBus);
+      const chain = voiceChain(
+        ctx,
+        dest,
+        autoVol,
+        autoPan,
+        track.effects,
+        reverbBus,
+        delayBus,
+        vstTarget
+      );
       playNote(
         ctx,
         chain.input,

@@ -6,10 +6,11 @@
       Жёсткая политика безопасности: только локальные ресурсы приложения.
       style-src допускает inline, потому что интерфейс задаёт стили через атрибут style.
       connect-src разрешает websocket dev-сервера Vite для режима разработки.
+      blob: в script-src нужен для загрузки AudioWorklet-процессора VST-потока.
     -->
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws://127.0.0.1:5173"
+      content="default-src 'self'; script-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws://127.0.0.1:5173"
     />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Sexyswag Studio</title>

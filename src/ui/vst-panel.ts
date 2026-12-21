@@ -29,7 +29,7 @@ export function createVstPanel(): VstPanel {
   const titleSub = el(
     "span",
     "",
-    "Эффекты и инструменты (VST3) на дорожках · live-превью и экспорт WAV"
+    "Эффекты и инструменты (VST3) на дорожках · realtime-обработка и экспорт WAV"
   );
   title.append(titleMain, titleSub);
 
@@ -62,7 +62,7 @@ export function createVstPanel(): VstPanel {
   footer.textContent =
     "VST3 — нативный код. Устанавливайте только доверенные плагины. " +
     "Эффекты обрабатывают сигнал дорожки, VSTi-инструменты озвучиваются из MIDI. " +
-    "Live-превью пересчитывает паттерн через плагин при воспроизведении.";
+    "При воспроизведении плагин обрабатывает звук в реальном времени; параметры и пресеты применяются на лету.";
   modal.append(head, target, toolbar, body, footer);
   overlay.append(modal);
   document.body.append(overlay);

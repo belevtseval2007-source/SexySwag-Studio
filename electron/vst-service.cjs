@@ -7,7 +7,17 @@ let child = null;
 let nextId = 1;
 const pending = new Map();
 
-const WORKER_PATH = path.join(__dirname, "vst-worker.cjs");
+// В упакованном приложении worker лежит в app.asar.unpacked: обычный node.exe
+// не умеет читать asar. В режиме разработки используем файл рядом с сервисом.
+function resolveWorkerPath() {
+  const unpacked = process.resourcesPath
+    ? path.join(process.resourcesPath, "app.asar.unpacked", "electron", "vst-worker.cjs")
+    : "";
+  if (unpacked && fs.existsSync(unpacked)) return unpacked;
+  return path.join(__dirname, "vst-worker.cjs");
+}
+
+const WORKER_PATH = resolveWorkerPath();
 const DEFAULT_TIMEOUT_MS = 10 * 60 * 1000;
 
 /**
@@ -80,8 +90,7 @@ function ensureChild() {
   const nodeExecutable = resolveNodeExecutable();
   if (!nodeExecutable) {
     throw new Error(
-      "Не найден Node.js для VST3-хоста. Запустите приложение через start.bat " +
-        "или установите Node.js 22 и добавьте его в PATH."
+      "Не найден Node.js для VST3-хоста. Установите Node.js 22 и добавьте его в PATH."
     );
   }
 
@@ -309,6 +318,26 @@ function processInstrument(payload) {
   return request("instrument", payload, 15 * 60 * 1000);
 }
 
+// --- Realtime-стриминг: постоянные сессии плагинов ---
+
+function openStream(payload) {
+  return request("stream-open", payload, 2 * 60 * 1000);
+}
+
+function processStream(payload) {
+  // Блок должен обработаться за миллисекунды; длинный таймаут — только
+  // страховка от навсегда зависшего нативного вызова плагина.
+  return request("stream-process", payload, 30 * 1000);
+}
+
+function configureStream(payload) {
+  return request("stream-configure", payload, 30 * 1000);
+}
+
+function closeStream(payload) {
+  return request("stream-close", payload, 10 * 1000);
+}
+
 function dispose() {
   if (!child) return;
   const current = child;
@@ -329,6 +358,10 @@ module.exports = {
   readState,
   processAudio,
   processInstrument,
+  openStream,
+  processStream,
+  configureStream,
+  closeStream,
   dispose,
   resolveNodeExecutable,
 };

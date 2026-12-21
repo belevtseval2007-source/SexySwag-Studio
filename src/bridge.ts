@@ -127,6 +127,60 @@ export interface VstProgramsResult {
   error?: string;
 }
 
+/** Realtime-стриминг VST3: постоянная сессия плагина в хосте. */
+export interface VstStreamOpenRequest extends VstParametersRequest {
+  mode: "effect" | "instrument";
+  /** Размер аудиоблока в сэмплах (не больше 512). */
+  blockSize?: number;
+}
+
+export interface VstStreamOpenResult {
+  ok: boolean;
+  streamId?: number;
+  kind?: "effect" | "instrument";
+  blockSize?: number;
+  latencySamples?: number;
+  error?: string;
+}
+
+/** MIDI-событие в блоке потока; sampleOffset — сэмпл внутри блока. */
+export type VstStreamEvent =
+  | { type: "noteOn"; note: number; velocity: number; channel?: number; sampleOffset: number }
+  | { type: "noteOff"; note: number; velocity?: number; channel?: number; sampleOffset: number }
+  | {
+      type: "controller";
+      controllerNumber: number;
+      controllerValue: number;
+      channel?: number;
+      sampleOffset: number;
+    }
+  | { type: "pitchBend"; value: number; channel?: number; sampleOffset: number };
+
+export interface VstStreamProcessRequest {
+  streamId: number;
+  numSamples: number;
+  /** Входные каналы (для эффекта): [L, R]. Для инструмента не передаются. */
+  channels?: Float32Array[];
+  events?: VstStreamEvent[];
+}
+
+export interface VstStreamProcessResult {
+  ok: boolean;
+  channels?: Float32Array[];
+  error?: string;
+}
+
+export interface VstStreamConfigureRequest {
+  streamId: number;
+  params?: Record<string, number>;
+  program?: { unitId: number; programIndex: number } | null;
+}
+
+export interface VstStreamConfigureResult {
+  ok: boolean;
+  error?: string;
+}
+
 export interface VstApi {
   scan(extraDirs?: string[]): Promise<VstScanResult>;
   chooseDirectory(): Promise<VstDirectoryResult>;
@@ -136,6 +190,10 @@ export interface VstApi {
   state(request: VstParametersRequest): Promise<VstStateResult>;
   process(request: VstProcessRequest): Promise<VstProcessResult>;
   instrument(request: VstInstrumentRequest): Promise<VstProcessResult>;
+  streamOpen(request: VstStreamOpenRequest): Promise<VstStreamOpenResult>;
+  streamProcess(request: VstStreamProcessRequest): Promise<VstStreamProcessResult>;
+  streamConfigure(request: VstStreamConfigureRequest): Promise<VstStreamConfigureResult>;
+  streamClose(request: { streamId: number }): Promise<{ ok: boolean; error?: string }>;
 }
 
 export interface StudioBridge {
@@ -160,6 +218,8 @@ export interface WavSelftest {
   seconds: number;
   /** Проверка «сериализовали → прочитали»: данные не должны потеряться. */
   roundTrip: { ok: boolean; tracks: number; notes: number; steps: number };
+  /** Регистрация и создание AudioWorklet-процессора VST-стриминга. */
+  worklet?: boolean;
 }
 
 declare global {

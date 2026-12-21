@@ -31,6 +31,10 @@ contextBridge.exposeInMainWorld("studio", {
     state: (request) => ipcRenderer.invoke("vst:state", request),
     process: (request) => ipcRenderer.invoke("vst:process", request),
     instrument: (request) => ipcRenderer.invoke("vst:instrument", request),
+    streamOpen: (request) => ipcRenderer.invoke("vst:streamOpen", request),
+    streamProcess: (request) => ipcRenderer.invoke("vst:streamProcess", request),
+    streamConfigure: (request) => ipcRenderer.invoke("vst:streamConfigure", request),
+    streamClose: (request) => ipcRenderer.invoke("vst:streamClose", request),
   },
 
   /** Команды из системного меню приложения. */

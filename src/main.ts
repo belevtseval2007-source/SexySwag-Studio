@@ -1,6 +1,7 @@
 // Точка входа renderer-процесса: собирает интерфейс, вешает горячие клавиши и файловые операции.
 import "./styles.css";
 import { AudioEngine, getProjectAudioContext } from "./audio/engine";
+import { ensureVstStreamWorklet } from "./audio/vst-stream";
 import { renderProjectToWav } from "./audio/wav";
 import { bridge, type MenuCommand } from "./bridge";
 import { emptyProject, store } from "./state";
@@ -204,20 +205,24 @@ window.addEventListener("keydown", (e) => {
 updateLayout();
 document.body.append(toast, busy);
 
+// Синхронизация realtime VST-потоков: при изменении параметров/пресетов —
+// быстро (живое обновление), при прочих структурных изменениях — с дебаунсом.
+let vstSyncTimer: ReturnType<typeof setTimeout> | null = null;
+function scheduleVstSync(delayMs: number): void {
+  if (vstSyncTimer) clearTimeout(vstSyncTimer);
+  vstSyncTimer = setTimeout(() => {
+    vstSyncTimer = null;
+    void engine.syncVstStreams();
+  }, delayMs);
+}
+
 store.subscribe(() => {
   render();
   topbar.syncFromStore();
+  scheduleVstSync(200);
 });
 
-// Пересчёт VST live-превью при изменении параметров/пресета/слота (с дебаунсом).
-let vstPreviewTimer: ReturnType<typeof setTimeout> | null = null;
-store.onVstChange = () => {
-  if (!engine.playing) return;
-  if (vstPreviewTimer) clearTimeout(vstPreviewTimer);
-  vstPreviewTimer = setTimeout(() => {
-    void engine.refreshVstPreview();
-  }, 80);
-};
+store.onVstChange = () => scheduleVstSync(30);
 
 function render(): void {
   arranger.render();
@@ -240,6 +245,7 @@ function newProject(): void {
   if (!window.confirm("Начать новый проект? Текущий будет потерян, если он не сохранён.")) return;
   engine.stop();
   store.replaceProject(emptyProject());
+  void engine.disposeVstStreams();
   history.clear();
   notify("Создан новый проект");
 }
@@ -289,6 +295,7 @@ function applyProjectArchive(buffer: ArrayBuffer, source: string): void {
   const project = result.data;
   engine.stop();
   store.replaceProject(project);
+  void engine.disposeVstStreams();
   engine.setMasterVolume(project.master);
 
   // 3. Загрузка сэмплов из Base64
@@ -507,12 +514,27 @@ if (new URLSearchParams(window.location.search).has("selftest")) {
           0
         ) ?? 0)
       : 0;
+    let worklet = false;
+    try {
+      const ctx = new AudioContext();
+      await ensureVstStreamWorklet(ctx);
+      const node = new AudioWorkletNode(ctx, "vst-stream-processor", {
+        processorOptions: { mode: "effect", blockSize: 512, latencyBlocks: 3 },
+      });
+      worklet = !!node;
+      node.disconnect();
+      await ctx.close();
+    } catch (error) {
+      console.warn("[selftest] AudioWorklet недоступен:", error);
+    }
+
     return {
       header: String.fromCharCode(bytes[0] ?? 0, bytes[1] ?? 0, bytes[2] ?? 0, bytes[3] ?? 0),
       size: bytes.length,
       sampleRate: view.getUint32(24, true),
       seconds: (bytes.length - 44) / (view.getUint32(28, true) || 1),
       roundTrip: { ok: parsed ? tracks === store.tracks.length : false, tracks, notes, steps },
+      worklet,
     };
   };
 }

@@ -15,7 +15,9 @@
     "lint:fix": "eslint . --fix",
     "format": "prettier --check .",
     "format:fix": "prettier --write .",
-    "smoke": "npm run build && node scripts/run-electron.mjs --smoke-test --no-sandbox"
+    "smoke": "npm run build && node scripts/run-electron.mjs --smoke-test --no-sandbox",
+    "pack": "npm run build && electron-builder --dir --win --x64",
+    "dist": "npm run build && electron-builder --win nsis --x64"
   },
   "dependencies": {
     "@tonejs/midi": "^2.0.28",
@@ -35,5 +37,46 @@
     "typescript-eslint": "^8.76.0",
     "vite": "^5.2.0",
     "vitest": "^2.1.0"
+  },
+  "build": {
+    "appId": "com.sexyswag.studio",
+    "productName": "Sexyswag Studio",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*.cjs",
+      "electron/icon.ico",
+      "package.json"
+    ],
+    "asarUnpack": [
+      "electron/vst-worker.cjs",
+      "electron/vst-host.cjs",
+      "node_modules/nvst3-host/**/*",
+      "node_modules/node-gyp-build/**/*"
+    ],
+    "npmRebuild": false,
+    "win": {
+      "icon": "electron/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "installerIcon": "electron/icon.ico",
+      "uninstallerIcon": "electron/icon.ico",
+      "shortcutName": "Sexyswag Studio"
+    }
   }
 }
