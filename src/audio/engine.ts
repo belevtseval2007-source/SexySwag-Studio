@@ -13,6 +13,7 @@ import {
   type VstStreamRuntime,
 } from "./vst-stream";
 import { bridge } from "../bridge";
+import { clampVstBufferBlocks, getSettings } from "../settings";
 
 /** Интервал таймера планирования, мс. */
 const LOOKAHEAD_MS = 25;
@@ -40,6 +41,8 @@ interface LiveVstEntry {
   slotSig: string;
   /** Подпись send-эффектов дорожки. */
   effectsSig: string;
+  /** Число блоков буфера, с которым открыт поток. */
+  bufferBlocks: number;
   runtime: VstStreamRuntime;
   gain: GainNode;
   panner: StereoPannerNode;
@@ -76,9 +79,26 @@ export class AudioEngine {
   private vstSyncQueued = false;
   private vstForceOpen = false;
   private vstFailed = new Map<string, { sig: string; at: number }>();
+  /** Размер упреждающего буфера VST-потоков (блоков), из настроек. */
+  private vstBufferBlocks: number;
 
   constructor(getProject: () => Project) {
     this.getProject = getProject;
+    this.vstBufferBlocks = getSettings().vstBufferBlocks;
+  }
+
+  /**
+   * Применяет новый размер буфера VST-потоков (в блоках) на лету:
+   * существующие потоки подстраивают очередь внутри AudioWorklet без переоткрытия.
+   */
+  setVstBufferBlocks(blocks: number): void {
+    const next = clampVstBufferBlocks(blocks);
+    if (next === this.vstBufferBlocks) return;
+    this.vstBufferBlocks = next;
+    for (const entry of this.vstEntries.values()) {
+      entry.bufferBlocks = next;
+      entry.runtime.setBufferBlocks(next);
+    }
   }
 
   /** Лениво создаёт AudioContext и все шины. */
@@ -297,7 +317,11 @@ export class AudioEngine {
       const slot = target.slot;
       const mode: VstStreamMode = slot.kind === "instrument" ? "instrument" : "effect";
       const key = `${vstSlotKey(slot)}|${mode}`;
-      if (entry.key !== key || entry.stateSig !== (slot.state || "")) {
+      if (
+        entry.key !== key ||
+        entry.stateSig !== (slot.state || "") ||
+        entry.bufferBlocks !== this.vstBufferBlocks
+      ) {
         this.removeVstEntry(trackId);
       }
     }
@@ -334,13 +358,15 @@ export class AudioEngine {
       const failed = this.vstFailed.get(trackId);
       if (failed && failed.sig === failSig && Date.now() - failed.at < 5000) continue;
 
+      const bufferBlocks = this.vstBufferBlocks;
       try {
         const { ctx } = this.ensure();
         const runtime = await createVstStream(ctx, slot, mode, {
+          latencyBlocks: bufferBlocks,
           onError: (message) => console.warn(`[vst-stream] ${slot.name}: ${message}`),
         });
 
-        // Пока плагин открывался, проект мог измениться.
+        // Пока плагин открывался, проект или настройки могли измениться.
         const currentTarget = this.collectLiveVstTracks(this.getProject()).get(trackId);
         if (!currentTarget) {
           void runtime.dispose();
@@ -351,7 +377,8 @@ export class AudioEngine {
           currentSlot.kind === "instrument" ? "instrument" : "effect";
         if (
           `${vstSlotKey(currentSlot)}|${currentMode}` !== key ||
-          (currentSlot.state || "") !== stateSig
+          (currentSlot.state || "") !== stateSig ||
+          bufferBlocks !== this.vstBufferBlocks
         ) {
           void runtime.dispose();
           this.vstSyncQueued = true;
@@ -365,7 +392,8 @@ export class AudioEngine {
           key,
           stateSig,
           slotSig,
-          effectsSig
+          effectsSig,
+          bufferBlocks
         );
         this.vstEntries.set(trackId, entry);
         this.vstFailed.delete(trackId);
@@ -384,7 +412,8 @@ export class AudioEngine {
     key: string,
     stateSig: string,
     slotSig: string,
-    effectsSig: string
+    effectsSig: string,
+    bufferBlocks: number
   ): LiveVstEntry {
     const { ctx, master } = this.ensure();
     const gain = ctx.createGain();
@@ -404,6 +433,7 @@ export class AudioEngine {
       stateSig,
       slotSig,
       effectsSig,
+      bufferBlocks,
       runtime,
       gain,
       panner,

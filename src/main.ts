@@ -14,6 +14,8 @@ import { createMixer } from "./ui/mixer";
 import { createPianoRoll } from "./ui/pianoroll";
 import { createTopbar } from "./ui/topbar";
 import { createVstPanel } from "./ui/vst-panel";
+import { createSettingsPanel } from "./ui/settings-panel";
+import { subscribeSettings } from "./settings";
 import { history } from "./history";
 import { exportProjectToMidi, importMidiToProject } from "./audio/midi";
 import { collectVstSlots } from "./audio/vst";
@@ -29,6 +31,7 @@ for (let i = 0; i < localStorage.length; i++) {
 }
 
 const engine = new AudioEngine(() => store.project);
+subscribeSettings((settings) => engine.setVstBufferBlocks(settings.vstBufferBlocks));
 
 const toast = document.createElement("div");
 toast.className = "toast";
@@ -38,6 +41,7 @@ busy.className = "busy";
 busy.textContent = "Рендер аудио…";
 
 const vstPanel = createVstPanel();
+const settingsPanel = createSettingsPanel();
 
 const topbar = createTopbar(engine, {
   onNew: () => newProject(),
@@ -88,10 +92,15 @@ btnMixer.addEventListener("click", () => togglePanel("mixer"));
 
 const btnVst = document.createElement("button");
 btnVst.textContent = "VST3";
-btnVst.title = "VST3-плагины для выбранной дорожки (применяются при экспорте WAV)";
+btnVst.title = "VST3-плагины выбранной дорожки: live-стриминг и экспорт WAV";
 btnVst.addEventListener("click", () => vstPanel.open());
 
-viewControls.append(btnPR, btnMixer, btnVst);
+const btnSettings = document.createElement("button");
+btnSettings.textContent = "Настройки";
+btnSettings.title = "Настройки приложения (буфер VST)";
+btnSettings.addEventListener("click", () => settingsPanel.open());
+
+viewControls.append(btnPR, btnMixer, btnVst, btnSettings);
 topbar.element.appendChild(viewControls);
 
 // --- Кнопки Undo / Redo ---

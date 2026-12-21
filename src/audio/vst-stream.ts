@@ -13,7 +13,7 @@ import type { VstSlot } from "../types";
 /** Размер блока по умолчанию (сэмплов). 512 при 44.1 кГц ≈ 11.6 мс. */
 export const VST_STREAM_BLOCK_SIZE = 512;
 /** Число блоков упреждающего буфера (jitter buffer) по умолчанию. */
-export const VST_STREAM_LATENCY_BLOCKS = 3;
+export const VST_STREAM_LATENCY_BLOCKS = 2;
 
 /**
  * Исходник AudioWorklet-процессора. Хранится строкой, чтобы регистрировать его
@@ -81,14 +81,56 @@ class VstStreamProcessor extends AudioWorkletProcessor {
       this.events.push(msg.event);
       return;
     }
+    if (msg.type === 'buffer') {
+      this.setLatencyBlocks(msg.blocks);
+      return;
+    }
+  }
+
+  makeSilentBlock() {
+    return {
+      left: new Float32Array(this.blockSize),
+      right: new Float32Array(this.blockSize),
+    };
   }
 
   prefill() {
     for (let i = 0; i < this.latencyBlocks; i++) {
-      this.queue.push({
-        left: new Float32Array(this.blockSize),
-        right: new Float32Array(this.blockSize),
-      });
+      this.queue.push(this.makeSilentBlock());
+    }
+  }
+
+  setLatencyBlocks(value) {
+    const raw = Math.round(Number(value));
+    if (!Number.isFinite(raw)) return;
+    const next = Math.max(0, Math.min(24, raw));
+    if (next === this.latencyBlocks) return;
+    const prev = this.latencyBlocks;
+    this.latencyBlocks = next;
+    this.maxInFlight = Math.max(6, next + 4);
+    if (!this.active) return;
+    const delta = next - prev;
+    if (delta > 0) {
+      // Увеличиваем задержку: добавляем тишину в начало очереди.
+      for (let i = 0; i < delta; i++) this.queue.unshift(this.makeSilentBlock());
+    } else {
+      // Уменьшаем задержку: отбрасываем самые старые сэмплы из головы очереди.
+      this.dropSamples(-delta * this.blockSize);
+    }
+  }
+
+  dropSamples(count) {
+    let remaining = count;
+    while (remaining > 0 && this.queue.length > 0) {
+      const available = this.blockSize - this.queueOffset;
+      if (remaining >= available) {
+        this.queue.shift();
+        this.queueOffset = 0;
+        remaining -= available;
+      } else {
+        this.queueOffset += remaining;
+        remaining = 0;
+      }
     }
   }
 
@@ -272,6 +314,8 @@ export interface VstStreamRuntime {
   readonly output: GainNode;
   /** Включает/выключает обработку (при паузе worklet молчит и не грузит хост). */
   setActive(active: boolean): void;
+  /** Меняет размер упреждающего буфера (в блоках) на лету, без перезапуска потока. */
+  setBufferBlocks(blocks: number): void;
   /** Планирует MIDI-ноту (время — в секундах AudioContext) для VSTi. */
   scheduleMidi(time: number, event: VstStreamMidiInput): void;
   /** Обновляет параметры/пресет без перезагрузки плагина. */
@@ -425,6 +469,15 @@ export async function createVstStream(
       if (disposed) return;
       try {
         node.port.postMessage({ type: "active", active });
+      } catch {
+        // Ничего.
+      }
+    },
+
+    setBufferBlocks(blocks: number): void {
+      if (disposed) return;
+      try {
+        node.port.postMessage({ type: "buffer", blocks });
       } catch {
         // Ничего.
       }

@@ -532,6 +532,52 @@ input[type="range"] {
   width: 100%;
 }
 
+.preset-custom input {
+  flex: 1;
+}
+
+.preset-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.preset-actions .mini {
+  flex: 1;
+}
+
+.preset-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+  max-height: 180px;
+  overflow: auto;
+}
+
+.preset-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.preset-apply {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.preset-delete {
+  flex: none;
+}
+
+.preset-status {
+  padding: 4px 0;
+}
+
 /* --- Микшер --- */
 
 .mixer {
@@ -1086,4 +1132,48 @@ input[type="range"] {
 .vst-params-actions {
   display: flex;
   gap: 6px;
+}
+
+.settings-modal {
+  width: min(540px, 100%);
+  height: auto;
+  max-height: min(560px, 100%);
+}
+
+.settings-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 18px 16px 22px;
+  overflow: auto;
+}
+
+.settings-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.settings-row-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+}
+
+.settings-row-head b {
+  color: var(--accent-2);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.settings-row input[type="range"] {
+  width: 100%;
+}
+
+.settings-hint {
+  color: var(--text-dim);
+  font-size: 11px;
+  line-height: 1.5;
 }

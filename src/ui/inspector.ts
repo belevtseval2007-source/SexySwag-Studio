@@ -1,6 +1,14 @@
 // Инспектор: параметры звука выбранной дорожки.
 import { store } from "../state";
 import type { AudioEngine } from "../audio/engine";
+import {
+  deletePreset,
+  exportPresetsJson,
+  getPresets,
+  importPresetsJson,
+  presetFromTrack,
+  savePreset,
+} from "../presets";
 import { OSC_TYPES, type OscType, type SynthParams, type Track, type TrackEffects } from "../types";
 
 export interface Inspector {
@@ -15,6 +23,7 @@ export interface InspectorOptions {
 export function createInspector(engine: AudioEngine, options: InspectorOptions = {}): Inspector {
   const root = document.createElement("aside");
   root.className = "inspector";
+  let presetNotice = "";
 
   function render(): void {
     root.replaceChildren();
@@ -46,8 +55,153 @@ export function createInspector(engine: AudioEngine, options: InspectorOptions =
     // --- Эффекты ---
     renderEffects(track.id, track.effects);
 
+    // --- Пользовательские пресеты ---
+    renderCustomPresets(track);
+
     // --- VST3 ---
     renderVst(track);
+  }
+
+  function renderCustomPresets(track: Track): void {
+    const sectionTitle = document.createElement("h3");
+    sectionTitle.textContent = "Мои пресеты";
+    sectionTitle.style.marginTop = "16px";
+    root.append(sectionTitle);
+
+    const nameRow = document.createElement("div");
+    nameRow.className = "field preset-custom";
+    const nameInput = document.createElement("input");
+    nameInput.type = "text";
+    nameInput.placeholder = "Название пресета";
+    nameInput.maxLength = 60;
+    nameInput.setAttribute("aria-label", "Название пресета");
+    const saveBtn = document.createElement("button");
+    saveBtn.className = "mini";
+    saveBtn.textContent = "Сохранить";
+
+    const list = document.createElement("div");
+    list.className = "preset-list";
+
+    const status = document.createElement("p");
+    status.className = "empty-hint preset-status";
+    status.textContent = presetNotice;
+    presetNotice = "";
+
+    const refreshList = (): void => {
+      list.replaceChildren();
+      const presets = getPresets(track.kind);
+      if (presets.length === 0) {
+        const empty = document.createElement("p");
+        empty.className = "empty-hint";
+        empty.textContent = "Своих пресетов для этого типа дорожки пока нет.";
+        list.append(empty);
+        return;
+      }
+
+      for (const preset of presets) {
+        const row = document.createElement("div");
+        row.className = "preset-item";
+
+        const apply = document.createElement("button");
+        apply.className = "mini preset-apply";
+        apply.textContent = preset.name;
+        apply.title = "Применить пресет";
+        apply.addEventListener("click", () => {
+          const warning = store.applyTrackPreset(track.id, preset);
+          presetNotice = warning ?? `Пресет «${preset.name}» применён`;
+          render();
+        });
+
+        const remove = document.createElement("button");
+        remove.className = "mini danger preset-delete";
+        remove.textContent = "×";
+        remove.title = "Удалить пресет";
+        remove.setAttribute("aria-label", `Удалить пресет ${preset.name}`);
+        remove.addEventListener("click", () => {
+          deletePreset(preset.id);
+          refreshList();
+          status.textContent = `Пресет «${preset.name}» удалён`;
+        });
+
+        row.append(apply, remove);
+        list.append(row);
+      }
+    };
+
+    const save = (): void => {
+      const preset = presetFromTrack(track, nameInput.value);
+      if (!preset) {
+        status.textContent = "Введите название пресета";
+        nameInput.focus();
+        return;
+      }
+      savePreset(preset);
+      nameInput.value = "";
+      refreshList();
+      status.textContent = `Пресет «${preset.name}» сохранён`;
+    };
+
+    saveBtn.addEventListener("click", save);
+    nameInput.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        save();
+      }
+    });
+
+    const actions = document.createElement("div");
+    actions.className = "preset-actions";
+
+    const exportBtn = document.createElement("button");
+    exportBtn.className = "mini";
+    exportBtn.textContent = "Экспорт JSON";
+    exportBtn.addEventListener("click", () => {
+      const count = getPresets().length;
+      const blob = new Blob([exportPresetsJson()], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "sexyswag-presets.json";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      status.textContent = `Экспортировано пресетов: ${count}`;
+    });
+
+    const importBtn = document.createElement("button");
+    importBtn.className = "mini";
+    importBtn.textContent = "Импорт JSON";
+    const fileInput = document.createElement("input");
+    fileInput.type = "file";
+    fileInput.accept = ".json,application/json";
+    fileInput.style.display = "none";
+    importBtn.addEventListener("click", () => fileInput.click());
+    fileInput.addEventListener("change", () => {
+      const file = fileInput.files?.[0];
+      if (!file) return;
+      void file
+        .text()
+        .then((text) => {
+          const result = importPresetsJson(text);
+          fileInput.value = "";
+          if (result.error) {
+            status.textContent = `Ошибка импорта: ${result.error}`;
+            return;
+          }
+          refreshList();
+          status.textContent =
+            `Импортировано пресетов: ${result.imported}` +
+            (result.skipped ? `, пропущено: ${result.skipped}` : "");
+        })
+        .catch((error: unknown) => {
+          status.textContent = `Ошибка чтения файла: ${String(error)}`;
+        });
+    });
+
+    actions.append(exportBtn, importBtn, fileInput);
+
+    nameRow.append(nameInput, saveBtn);
+    root.append(nameRow, actions, list, status);
+    refreshList();
   }
 
   function renderVst(track: Track): void {

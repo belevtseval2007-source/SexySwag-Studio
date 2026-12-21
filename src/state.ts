@@ -26,7 +26,8 @@ import {
 import { parseProject } from "./schemas";
 import { history } from "./history";
 import { packProjectToZip } from "./zip";
-import { getSampleBase64 } from "./audio/sampler";
+import { getSampleBase64, hasSample } from "./audio/sampler";
+import type { TrackPreset } from "./presets";
 
 const STORAGE_KEY = "sexyswag:autosave";
 
@@ -298,6 +299,40 @@ export class Store {
     this.snapshot();
     track.params = { ...track.params, ...patch };
     this.changed();
+  }
+
+  /**
+   * Применяет пользовательский пресет к дорожке одним шагом истории.
+   * Возвращает предупреждение, если пресет применён не полностью.
+   */
+  applyTrackPreset(id: string, preset: TrackPreset): string | null {
+    const track = this.trackById(id);
+    if (!track) return "Дорожка не найдена";
+    if (track.kind !== preset.kind) return "Пресет предназначен для другого типа дорожки";
+
+    this.snapshot();
+    track.volume = preset.volume;
+    track.pan = preset.pan;
+    track.effects = JSON.parse(JSON.stringify(preset.effects)) as TrackEffects;
+
+    let warning: string | null = null;
+    if (track.kind === "instrument" && preset.kind === "instrument") {
+      track.params = { ...track.params, ...preset.params };
+    } else if (track.kind === "drum" && preset.kind === "drum") {
+      track.voice = preset.voice;
+    } else if (track.kind === "sampler" && preset.kind === "sampler") {
+      if (!preset.sampleId) {
+        warning = "В пресете нет сэмпла — сэмпл не изменён";
+      } else if (hasSample(preset.sampleId)) {
+        track.sampleId = preset.sampleId;
+        track.sampleName = preset.sampleName;
+      } else {
+        warning = "Сэмпл пресета не загружен в текущий проект — сэмпл не изменён";
+      }
+    }
+
+    this.changed();
+    return warning;
   }
 
   updateTrackEffects(id: string, patch: Partial<TrackEffects>): void {

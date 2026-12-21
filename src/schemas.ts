@@ -109,11 +109,20 @@ const TrackBaseSchema = z.object({
   vst: VstSlotSchema.nullable().default(null),
 });
 
+export const DrumVoiceSchema = z.enum([
+  "kick",
+  "snare",
+  "clap",
+  "hihat",
+  "openhat",
+  "tom",
+  "rim",
+  "cowbell",
+]);
+
 export const DrumTrackSchema = TrackBaseSchema.extend({
   kind: z.literal("drum"),
-  voice: z
-    .enum(["kick", "snare", "clap", "hihat", "openhat", "tom", "rim", "cowbell"])
-    .default("kick"),
+  voice: DrumVoiceSchema.default("kick"),
   steps: z.array(z.boolean()).default([]),
 });
 
