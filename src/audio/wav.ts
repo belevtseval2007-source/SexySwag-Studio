@@ -2,7 +2,7 @@
 // Обычный проект рендерится одним OfflineAudioContext. Если на дорожках есть
 // VST3-вставки, дорожки с ними рендерятся отдельными стемами и прогоняются
 // через нативный хост в главном процессе, после чего стемы суммируются.
-import type { Pattern, Project, Track } from "../types";
+import type { GroupBus, Pattern, Project, Track, VstSlot } from "../types";
 import { scheduleStep, stepDuration, isAudible } from "./schedule";
 import { ReverbEffect, DelayEffect } from "./effects";
 import { processWithVst, renderVstInstrument } from "./vst";
@@ -28,25 +28,59 @@ export async function renderProjectToWav(
   const frames = Math.ceil(SAMPLE_RATE * totalSeconds);
   const audible = pattern.tracks.filter((track) => isAudible(track, pattern.tracks));
   const vstTracks = audible.filter((track) => track.vst?.enabled);
+  const masterSlot = activeMasterSlot(project);
+  const groupsById = new Map(project.groups.map((group) => [group.id, group]));
+  const usesGroups = audible.some((track) => track.groupId && groupsById.has(track.groupId));
 
-  if (vstTracks.length === 0) {
-    const buffer = await renderDirect(project, pattern, loops, audible, frames);
-    return encodeWav(buffer);
+  if (vstTracks.length === 0 && !usesGroups) {
+    const buffer = await renderDirect(project, pattern, loops, audible, frames, !masterSlot);
+    if (!masterSlot) return encodeWav(buffer);
+    return encodeWav(await applyMasterVst(buffer, masterSlot, frames, project.bpm));
   }
 
-  // Категоризируем дорожки.
-  const dryTracks = audible.filter((t) => !t.vst?.enabled); // без VST — Web Audio
-  const vstEffectTracks = vstTracks.filter((t) => isVstEffectTrack(t)); // эффекты
-  const vstInstrumentTracks = vstTracks.filter((t) => isVstInstrumentTrack(t)); // VSTi
-
+  // Несгруппированные дорожки идут напрямую в мастер, остальные — в корневые группы.
+  const ungrouped = audible.filter((track) => !track.groupId || !groupsById.has(track.groupId));
   const stems: Float32Array[][] = [];
+  await appendTrackStems(stems, project, pattern, loops, ungrouped, frames);
 
-  // 1. Сухие дорожки (без VST) — общий микс одного контекста.
+  for (const group of project.groups) {
+    if (group.mute) continue;
+    if (resolveGroupParentId(group, groupsById) !== null) continue;
+    const stem = await renderGroupOutput(
+      project,
+      pattern,
+      loops,
+      group,
+      audible,
+      frames,
+      new Set()
+    );
+    if (stem) stems.push(stem);
+  }
+
+  // Мастер-шина: при мастер-VST рендерим микс без лимитера → плагин → лимитер.
+  const mixed = await mixStems(stems, project.master, frames, !masterSlot);
+  if (!masterSlot) return encodeWav(mixed);
+  return encodeWav(await applyMasterVst(mixed, masterSlot, frames, project.bpm));
+}
+
+/** Рендерит сухие/VST-эффекты/VSTi дорожки и добавляет их стемы в список. */
+async function appendTrackStems(
+  stems: Float32Array[][],
+  project: Project,
+  pattern: Pattern,
+  loops: number,
+  tracks: Track[],
+  frames: number
+): Promise<void> {
+  const dryTracks = tracks.filter((track) => !track.vst?.enabled);
+  const vstEffectTracks = tracks.filter((track) => isVstEffectTrack(track));
+  const vstInstrumentTracks = tracks.filter((track) => isVstInstrumentTrack(track));
+
   if (dryTracks.length > 0) {
     stems.push(await renderTracks(project, pattern, loops, dryTracks, frames));
   }
 
-  // 2. VST-эффекты: отдельный стем → обработка плагином.
   for (const track of vstEffectTracks) {
     if (!track.vst) continue;
     const stem = await renderTracks(project, pattern, loops, [track], frames);
@@ -54,7 +88,6 @@ export async function renderProjectToWav(
     stems.push(processed.map((channel) => fitChannel(channel, frames)));
   }
 
-  // 3. VSTi-инструменты: MIDI-события → аудио через плагин.
   for (const track of vstInstrumentTracks) {
     if (!track.vst || !("notes" in track)) continue;
     const events = collectMidiEvents(track, project, pattern, loops);
@@ -64,9 +97,168 @@ export async function renderProjectToWav(
     }
     stems.push(rendered.channels.map((channel) => fitChannel(channel, frames)));
   }
+}
 
-  const mixed = await mixStems(stems, project.master, frames);
-  return encodeWav(mixed);
+/** Проверяет родительскую группу для офлайн-рендера (null — корень/мастер). */
+function resolveGroupParentId(group: GroupBus, groupsById: Map<string, GroupBus>): string | null {
+  const parentId = group.parentId;
+  if (!parentId || parentId === group.id || !groupsById.has(parentId)) return null;
+  const seen = new Set<string>();
+  let cursor: string | null = parentId;
+  while (cursor) {
+    if (cursor === group.id) return null;
+    if (seen.has(cursor)) return null;
+    seen.add(cursor);
+    const parent = groupsById.get(cursor);
+    if (!parent) break;
+    cursor = parent.parentId;
+  }
+  return parentId;
+}
+
+/**
+ * Рекурсивно рендерит группу: сумма своих дорожек и дочерних групп →
+ * громкость/панорама → VST группы. Возвращает null, если группа пуста/замьючена.
+ */
+async function renderGroupOutput(
+  project: Project,
+  pattern: Pattern,
+  loops: number,
+  group: GroupBus,
+  audible: Track[],
+  frames: number,
+  visited: Set<string>
+): Promise<Float32Array[] | null> {
+  if (group.mute) return null;
+  const nextVisited = new Set(visited);
+  nextVisited.add(group.id);
+
+  const parts: Float32Array[][] = [];
+  const tracks = audible.filter((track) => track.groupId === group.id);
+  await appendTrackStems(parts, project, pattern, loops, tracks, frames);
+
+  for (const child of project.groups) {
+    if (child.id === group.id || child.parentId !== group.id) continue;
+    if (nextVisited.has(child.id)) continue;
+    const childStem = await renderGroupOutput(
+      project,
+      pattern,
+      loops,
+      child,
+      audible,
+      frames,
+      nextVisited
+    );
+    if (childStem) parts.push(childStem);
+  }
+
+  if (parts.length === 0) return null;
+
+  let mix = sumChannelSets(parts, frames);
+  mix = await applyGroupControls(mix, group, frames);
+
+  const groupVst = activeBusSlot(group.vst);
+  if (groupVst) {
+    const processed = await processWithVst(groupVst, mix, SAMPLE_RATE, project.bpm);
+    mix = processed.map((channel) => fitChannel(channel, frames));
+  }
+  return mix;
+}
+
+function sumChannelSets(parts: Float32Array[][], frames: number): Float32Array[] {
+  const left = new Float32Array(frames);
+  const right = new Float32Array(frames);
+  for (const part of parts) {
+    const l = fitChannel(part[0] ?? new Float32Array(frames), frames);
+    const r = fitChannel(part[1] ?? part[0] ?? new Float32Array(frames), frames);
+    for (let i = 0; i < frames; i++) {
+      left[i] += l[i] ?? 0;
+      right[i] += r[i] ?? 0;
+    }
+  }
+  return [left, right];
+}
+
+async function applyGroupControls(
+  channels: Float32Array[],
+  group: GroupBus,
+  frames: number
+): Promise<Float32Array[]> {
+  if (group.volume === 1 && group.pan === 0) return channels;
+  const ctx = new OfflineAudioContext(2, frames, SAMPLE_RATE);
+  const gain = ctx.createGain();
+  gain.gain.value = group.volume;
+  const panner = ctx.createStereoPanner();
+  panner.pan.value = group.pan;
+  gain.connect(panner);
+  panner.connect(ctx.destination);
+
+  const buffer = ctx.createBuffer(2, frames, SAMPLE_RATE);
+  buffer.getChannelData(0).set(fitChannel(channels[0] ?? new Float32Array(frames), frames));
+  buffer
+    .getChannelData(1)
+    .set(fitChannel(channels[1] ?? channels[0] ?? new Float32Array(frames), frames));
+
+  const source = ctx.createBufferSource();
+  source.buffer = buffer;
+  source.connect(gain);
+  source.start(0);
+
+  const rendered = await ctx.startRendering();
+  return [
+    new Float32Array(rendered.getChannelData(0)),
+    new Float32Array(rendered.getChannelData(1)),
+  ];
+}
+
+/** Активный VST3-эффект шины (инструменты на шинах не используются). */
+function activeBusSlot(slot: VstSlot | null | undefined): VstSlot | null {
+  if (!slot || !slot.enabled || !slot.path) return null;
+  if (slot.kind === "instrument") return null;
+  return slot;
+}
+
+/** Активный VST3-эффект мастер-шины (инструменты на мастере не используются). */
+function activeMasterSlot(project: Project): VstSlot | null {
+  return activeBusSlot(project.masterVst);
+}
+
+/** Прогоняет готовый микс через мастер-VST и применяет лимитер. */
+async function applyMasterVst(
+  buffer: AudioBuffer,
+  slot: VstSlot,
+  frames: number,
+  bpm: number
+): Promise<AudioBuffer> {
+  const channels = [
+    new Float32Array(buffer.getChannelData(0)),
+    new Float32Array(buffer.getChannelData(1)),
+  ];
+  const processed = await processWithVst(slot, channels, SAMPLE_RATE, bpm);
+  const left = fitChannel(processed[0] ?? new Float32Array(frames), frames);
+  const right = fitChannel(processed[1] ?? processed[0] ?? new Float32Array(frames), frames);
+  return renderWithLimiter(left, right, frames);
+}
+
+/** Применяет мастер-лимитер к стерео-буферу через OfflineAudioContext. */
+async function renderWithLimiter(
+  left: Float32Array,
+  right: Float32Array,
+  frames: number
+): Promise<AudioBuffer> {
+  const ctx = new OfflineAudioContext(2, frames, SAMPLE_RATE);
+  const limiter = createLimiter(ctx);
+  limiter.connect(ctx.destination);
+
+  const buffer = ctx.createBuffer(2, frames, SAMPLE_RATE);
+  buffer.getChannelData(0).set(left);
+  buffer.getChannelData(1).set(right);
+
+  const source = ctx.createBufferSource();
+  source.buffer = buffer;
+  source.connect(limiter);
+  source.start(0);
+  return ctx.startRendering();
 }
 
 /** true, если дорожка несёт VST3-инструмент (VSTi). */
@@ -124,21 +316,20 @@ async function renderDirect(
   pattern: Pattern,
   loops: number,
   tracks: Track[],
-  frames: number
+  frames: number,
+  applyLimiter = true
 ): Promise<AudioBuffer> {
   const ctx = new OfflineAudioContext(2, frames, SAMPLE_RATE);
 
-  const limiter = ctx.createDynamicsCompressor();
-  limiter.threshold.value = -8;
-  limiter.knee.value = 20;
-  limiter.ratio.value = 6;
-  limiter.attack.value = 0.003;
-  limiter.release.value = 0.18;
-
   const master = ctx.createGain();
   master.gain.value = project.master;
-  master.connect(limiter);
-  limiter.connect(ctx.destination);
+  if (applyLimiter) {
+    const limiter = createLimiter(ctx);
+    master.connect(limiter);
+    limiter.connect(ctx.destination);
+  } else {
+    master.connect(ctx.destination);
+  }
 
   const { reverbBus, delayBus } = createEffectBuses(ctx, master);
   scheduleTracks(ctx, master, project, pattern, loops, tracks, reverbBus, delayBus);
@@ -206,25 +397,24 @@ function scheduleTracks(
   }
 }
 
-/** Суммирует стемы и применяет мастер-громкость и лимитер. */
+/** Суммирует стемы и применяет мастер-громкость и (опционально) лимитер. */
 async function mixStems(
   stems: Float32Array[][],
   masterVolume: number,
-  frames: number
+  frames: number,
+  applyLimiter = true
 ): Promise<AudioBuffer> {
   const ctx = new OfflineAudioContext(2, frames, SAMPLE_RATE);
 
-  const limiter = ctx.createDynamicsCompressor();
-  limiter.threshold.value = -8;
-  limiter.knee.value = 20;
-  limiter.ratio.value = 6;
-  limiter.attack.value = 0.003;
-  limiter.release.value = 0.18;
-
   const master = ctx.createGain();
   master.gain.value = masterVolume;
-  master.connect(limiter);
-  limiter.connect(ctx.destination);
+  if (applyLimiter) {
+    const limiter = createLimiter(ctx);
+    master.connect(limiter);
+    limiter.connect(ctx.destination);
+  } else {
+    master.connect(ctx.destination);
+  }
 
   for (const stem of stems) {
     const buffer = ctx.createBuffer(2, frames, SAMPLE_RATE);
@@ -240,6 +430,17 @@ async function mixStems(
   }
 
   return ctx.startRendering();
+}
+
+/** Мастер-лимитер (одинаковые настройки для live- и офлайн-тракта). */
+function createLimiter(ctx: BaseAudioContext): DynamicsCompressorNode {
+  const limiter = ctx.createDynamicsCompressor();
+  limiter.threshold.value = -8;
+  limiter.knee.value = 20;
+  limiter.ratio.value = 6;
+  limiter.attack.value = 0.003;
+  limiter.release.value = 0.18;
+  return limiter;
 }
 
 function fitChannel(channel: Float32Array, frames: number): Float32Array {

@@ -2,7 +2,7 @@
 // Здесь описаны функции, которые обновляют структуру проекта с одной версии на другую.
 
 /** Текущая актуальная версия проекта. */
-export const CURRENT_SCHEMA_VERSION = 4;
+export const CURRENT_SCHEMA_VERSION = 7;
 
 type RawRecord = Record<string, unknown>;
 
@@ -79,6 +79,71 @@ function migrateFrom3To4(oldProject: RawRecord): RawRecord {
 }
 
 /**
+ * Миграция с версии 4 на версию 5: появляется VST3-слот на мастер-шине.
+ */
+function migrateFrom4To5(oldProject: RawRecord): RawRecord {
+  const project = { ...oldProject };
+
+  if (!project.masterVst || typeof project.masterVst !== "object") {
+    project.masterVst = null;
+  }
+
+  project.schemaVersion = 5;
+  return project;
+}
+
+/**
+ * Миграция с версии 5 на версию 6: появляются групповые шины `groups`
+ * и привязка дорожек к группе `groupId`.
+ */
+function migrateFrom5To6(oldProject: RawRecord): RawRecord {
+  const project = { ...oldProject };
+
+  if (!Array.isArray(project.groups)) {
+    project.groups = [];
+  }
+  if (Array.isArray(project.patterns)) {
+    project.patterns = project.patterns.map((pattern: unknown) => {
+      if (!pattern || typeof pattern !== "object") return pattern;
+      const record = pattern as RawRecord;
+      if (!Array.isArray(record.tracks)) return pattern;
+      return {
+        ...record,
+        tracks: record.tracks.map((track: unknown) =>
+          track && typeof track === "object"
+            ? { ...(track as RawRecord), groupId: (track as RawRecord).groupId ?? null }
+            : track
+        ),
+      };
+    });
+  }
+
+  project.schemaVersion = 6;
+  return project;
+}
+
+/**
+ * Миграция с версии 6 на версию 7: у групп появляется родительская группа
+ * `parentId` (вложенные группы; null — маршрут в мастер).
+ */
+function migrateFrom6To7(oldProject: RawRecord): RawRecord {
+  const project = { ...oldProject };
+
+  if (Array.isArray(project.groups)) {
+    project.groups = project.groups.map((group: unknown) => {
+      if (!group || typeof group !== "object") return group;
+      const record = group as RawRecord;
+      return { ...record, parentId: record.parentId ?? null };
+    });
+  } else {
+    project.groups = [];
+  }
+
+  project.schemaVersion = 7;
+  return project;
+}
+
+/**
  * Главная функция миграции.
  * Принимает любой объект (из JSON) и возвращает объект актуальной версии.
  */
@@ -99,6 +164,18 @@ export function migrateProject(raw: unknown): unknown {
   }
   if (version === 3) {
     project = migrateFrom3To4(project);
+    version = 4;
+  }
+  if (version === 4) {
+    project = migrateFrom4To5(project);
+    version = 5;
+  }
+  if (version === 5) {
+    project = migrateFrom5To6(project);
+    version = 6;
+  }
+  if (version === 6) {
+    project = migrateFrom6To7(project);
   }
 
   return project;

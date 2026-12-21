@@ -635,6 +635,21 @@ input[type="range"] {
   border-color: rgba(0, 229, 160, 0.4);
 }
 
+.strip.group {
+  border-color: rgba(77, 201, 255, 0.38);
+}
+
+.strip select.group-select {
+  width: 100%;
+  max-width: 100%;
+  padding: 2px 4px;
+  font-size: 10px;
+}
+
+.mixer .panel-head .mini {
+  margin-left: auto;
+}
+
 /* --- Служебное --- */
 
 .toast {
@@ -869,10 +884,26 @@ input[type="range"] {
 }
 
 .vst-target {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
   padding: 8px 16px;
   color: var(--accent-2);
   font-size: 12px;
   border-bottom: 1px solid var(--line);
+}
+
+.vst-target-buttons {
+  display: flex;
+  gap: 6px;
+}
+
+.vst-target-buttons .mini.active {
+  color: var(--text-1);
+  border-color: var(--accent);
+  background: rgba(124, 92, 255, 0.16);
 }
 
 .vst-toolbar {

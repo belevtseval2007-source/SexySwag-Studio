@@ -9,11 +9,13 @@ import {
   loadVstPrograms,
   scanVstPlugins,
 } from "../audio/vst";
-import type { VstParameterInfo, VstPluginInfo, VstScanError, VstSlot } from "../types";
+import type { GroupBus, VstParameterInfo, VstPluginInfo, VstScanError, VstSlot } from "../types";
 import type { VstProgram } from "../audio/vst";
 
+export type VstPanelTarget = "track" | "master" | { groupId: string };
+
 export interface VstPanel {
-  open(): void;
+  open(target?: VstPanelTarget): void;
   close(): void;
 }
 
@@ -39,6 +41,12 @@ export function createVstPanel(): VstPanel {
   head.append(title, closeBtn);
 
   const target = el("div", "vst-target");
+  const targetLabel = el("span", "");
+  const targetButtons = el("span", "vst-target-buttons");
+  const targetTrackBtn = el("button", "mini", "Дорожка");
+  const targetMasterBtn = el("button", "mini", "Мастер-шина");
+  targetButtons.append(targetTrackBtn, targetMasterBtn);
+  target.append(targetLabel, targetButtons);
   const toolbar = el("div", "vst-toolbar");
   const searchInput = document.createElement("input");
   searchInput.type = "search";
@@ -81,6 +89,7 @@ export function createVstPanel(): VstPanel {
   let parametersError = "";
   let stateStatus = "";
   let filter = "";
+  let panelTarget: VstPanelTarget = "track";
 
   searchInput.addEventListener("input", () => {
     filter = searchInput.value.trim().toLowerCase();
@@ -98,31 +107,119 @@ export function createVstPanel(): VstPanel {
     if (event.key === "Escape" && overlay.classList.contains("show")) close();
   });
 
-  function open(): void {
-    overlay.classList.add("show");
-    const track = store.selectedTrack;
-    target.textContent = track
-      ? `Целевая дорожка: ${track.name}`
-      : "Дорожка не выбрана — выберите дорожку в арранжировке.";
+  targetTrackBtn.addEventListener("click", () => switchTarget("track"));
+  targetMasterBtn.addEventListener("click", () => switchTarget("master"));
 
-    const slot = track?.vst ?? null;
-    selected = slot ? pluginFromSlot(slot) : null;
+  function targetGroup(): GroupBus | null {
+    if (typeof panelTarget !== "object") return null;
+    return store.groupById(panelTarget.groupId) ?? null;
+  }
+
+  function targetSlot(): VstSlot | null {
+    if (panelTarget === "master") return store.project.masterVst ?? null;
+    if (typeof panelTarget === "object") {
+      return store.groupById(panelTarget.groupId)?.vst ?? null;
+    }
+    return store.selectedTrack?.vst ?? null;
+  }
+
+  function setSlotParam(paramId: string, value: number): void {
+    if (panelTarget === "master") {
+      store.setMasterVstParam(paramId, value);
+    } else if (typeof panelTarget === "object") {
+      store.setGroupVstParam(panelTarget.groupId, paramId, value);
+    } else {
+      const track = store.selectedTrack;
+      if (track) store.setTrackVstParam(track.id, paramId, value);
+    }
+  }
+
+  function setSlotProgram(program: VstSlot["program"]): void {
+    if (panelTarget === "master") {
+      store.setMasterVstProgram(program);
+    } else if (typeof panelTarget === "object") {
+      store.setGroupVstProgram(panelTarget.groupId, program);
+    } else {
+      const track = store.selectedTrack;
+      if (track) store.setTrackVstProgram(track.id, program);
+    }
+  }
+
+  function setSlotState(state: string): void {
+    if (panelTarget === "master") {
+      store.setMasterVstState(state);
+    } else if (typeof panelTarget === "object") {
+      store.setGroupVstState(panelTarget.groupId, state);
+    } else {
+      const track = store.selectedTrack;
+      if (track) store.setTrackVstState(track.id, state);
+    }
+  }
+
+  function resetSlotState(): void {
     parameters = [];
     parametersFor = "";
     parametersError = "";
     stateStatus = "";
+    programs = [];
+    programsError = "";
+  }
+
+  function updateTargetHeader(): void {
+    targetTrackBtn.classList.toggle("active", panelTarget === "track");
+    targetMasterBtn.classList.toggle("active", panelTarget === "master");
+    if (panelTarget === "master") {
+      targetLabel.textContent = "Цель: мастер-шина (итоговый микс перед лимитером)";
+    } else if (typeof panelTarget === "object") {
+      const group = targetGroup();
+      targetLabel.textContent = group
+        ? `Цель: группа «${group.name}» (шина перед мастером)`
+        : "Группа не найдена — создайте её в микшере.";
+    } else {
+      const track = store.selectedTrack;
+      targetLabel.textContent = track
+        ? `Целевая дорожка: ${track.name}`
+        : "Дорожка не выбрана — выберите дорожку в арранжировке.";
+    }
+  }
+
+  function reloadForTarget(): void {
+    updateTargetHeader();
+    const slot = targetSlot();
+    selected = slot ? pluginFromSlot(slot) : null;
+    resetSlotState();
     renderList();
     renderDetails();
     renderStatus();
+  }
+
+  function switchTarget(next: VstPanelTarget): void {
+    if (panelTarget === next) return;
+    panelTarget = next;
+    reloadForTarget();
+    const slot = targetSlot();
+    if (slot && bridge()?.vst) {
+      void ensureParameters(slot);
+      void ensurePrograms(slot);
+    }
+  }
+
+  function open(mode: VstPanelTarget = "track"): void {
+    overlay.classList.add("show");
+    panelTarget = mode;
+    reloadForTarget();
 
     if (!bridge()?.vst) {
       status.textContent = "VST3-хостинг доступен только в Electron.";
       return;
     }
     if (!scanned && !scanning) void scan();
-    else if (slot) {
-      void ensureParameters(slot);
-      void ensurePrograms(slot);
+    else {
+      const slot = targetSlot();
+      if (slot) {
+        void ensureParameters(slot);
+        void ensurePrograms(slot);
+      }
     }
   }
 
@@ -149,7 +246,11 @@ export function createVstPanel(): VstPanel {
     renderStatus();
     renderList();
     renderDetails();
-    if (store.selectedTrack?.vst) void ensureParameters(store.selectedTrack.vst);
+    const slot = targetSlot();
+    if (slot) {
+      void ensureParameters(slot);
+      void ensurePrograms(slot);
+    }
   }
 
   async function chooseFolder(): Promise<void> {
@@ -232,17 +333,38 @@ export function createVstPanel(): VstPanel {
 
   function renderDetails(): void {
     details.replaceChildren();
+    const isMaster = panelTarget === "master";
+    const isGroup = typeof panelTarget === "object";
+    const isBus = isMaster || isGroup;
+    const group = isGroup ? targetGroup() : null;
     const track = store.selectedTrack;
-    const current = track?.vst ?? null;
+    const current = isMaster
+      ? (store.project.masterVst ?? null)
+      : group
+        ? (group.vst ?? null)
+        : (track?.vst ?? null);
 
-    if (!track) {
+    if (isGroup && !group) {
+      details.append(el("p", "vst-empty", "Группа не найдена — создайте её в микшере."));
+      return;
+    }
+
+    if (!isBus && !track) {
       details.append(el("p", "vst-empty", "Выберите дорожку в арранжировке, затем откройте VST3."));
       return;
     }
 
     if (!selected && !current) {
       details.append(
-        el("p", "vst-empty", "Выберите плагин слева, чтобы назначить его на дорожку.")
+        el(
+          "p",
+          "vst-empty",
+          isMaster
+            ? "Выберите плагин слева, чтобы назначить его на мастер-шину."
+            : isGroup
+              ? "Выберите плагин слева, чтобы назначить его на группу."
+              : "Выберите плагин слева, чтобы назначить его на дорожку."
+        )
       );
       return;
     }
@@ -258,50 +380,86 @@ export function createVstPanel(): VstPanel {
       details.append(info);
 
       const isCurrent = current && samePlugin(selected, pluginFromSlot(current));
-      const trackKind = track.kind; // drum | instrument | sampler
       const actions = el("div", "vst-actions");
 
       if (!isCurrent) {
-        const assignEffect = el(
-          "button",
-          "primary",
-          current ? "Заменить как эффект" : "Назначить как эффект"
-        );
-        assignEffect.title = "Вставка в разрыв сигнала дорожки (аудио→плагин)";
-        assignEffect.addEventListener("click", () =>
-          assignPlugin(track.id, selected as VstPluginInfo, "effect")
-        );
-        actions.append(assignEffect);
-
-        // Инструменты логично ставить на дорожки с нотами (не ударные).
-        if (trackKind !== "drum") {
-          const assignInst = el(
+        if (isBus) {
+          if (selected.hintedKind === "instrument") {
+            const where = isMaster ? "мастер-шину" : "группу";
+            actions.append(
+              el(
+                "span",
+                "vst-error",
+                `VST3-инструменты нельзя вставить на ${where} — только эффекты.`
+              )
+            );
+          } else {
+            const assign = el(
+              "button",
+              "primary",
+              isMaster
+                ? current
+                  ? "Заменить на мастер-шине"
+                  : "Назначить на мастер-шину"
+                : current
+                  ? "Заменить в группе"
+                  : "Назначить на группу"
+            );
+            assign.title = isMaster
+              ? "Эффект обработает итоговый микс перед лимитером"
+              : "Эффект обработает сумму дорожек группы";
+            assign.addEventListener("click", () =>
+              assignPlugin(selected as VstPluginInfo, "effect")
+            );
+            actions.append(assign);
+          }
+        } else if (track) {
+          const assignEffect = el(
             "button",
-            "",
-            current ? "Заменить как инструмент" : "Назначить как инструмент"
+            "primary",
+            current ? "Заменить как эффект" : "Назначить как эффект"
           );
-          assignInst.title = "Дорожка озвучивается плагином из MIDI-нот VSTi";
-          assignInst.addEventListener("click", () =>
-            assignPlugin(track.id, selected as VstPluginInfo, "instrument")
+          assignEffect.title = "Вставка в разрыв сигнала дорожки (аудио→плагин)";
+          assignEffect.addEventListener("click", () =>
+            assignPlugin(selected as VstPluginInfo, "effect")
           );
-          actions.append(assignInst);
+          actions.append(assignEffect);
+
+          // Инструменты логично ставить на дорожки с нотами (не ударные).
+          if (track.kind !== "drum") {
+            const assignInst = el(
+              "button",
+              "",
+              current ? "Заменить как инструмент" : "Назначить как инструмент"
+            );
+            assignInst.title = "Дорожка озвучивается плагином из MIDI-нот VSTi";
+            assignInst.addEventListener("click", () =>
+              assignPlugin(selected as VstPluginInfo, "instrument")
+            );
+            actions.append(assignInst);
+          }
         }
       } else {
         const kindLabel = current?.kind === "instrument" ? "инструмент" : "эффект";
-        const hint = el("span", "vst-ok", `Плагин уже назначен на эту дорожку (${kindLabel}).`);
-        actions.append(hint);
+        const where = isMaster ? "мастер-шину" : isGroup ? "группу" : "эту дорожку";
+        actions.append(el("span", "vst-ok", `Плагин уже назначен на ${where} (${kindLabel}).`));
       }
 
       if (current) {
-        const remove = el("button", "mini danger", "Убрать с дорожки");
+        const remove = el(
+          "button",
+          "mini danger",
+          isMaster ? "Убрать с мастер-шины" : isGroup ? "Убрать с группы" : "Убрать с дорожки"
+        );
         remove.addEventListener("click", () => {
-          store.setTrackVst(track.id, null);
-          parameters = [];
-          parametersFor = "";
-          parametersError = "";
-          stateStatus = "";
-          programs = [];
-          programsError = "";
+          if (isMaster) {
+            store.setMasterVst(null);
+          } else if (group) {
+            store.setGroupVst(group.id, null);
+          } else if (track) {
+            store.setTrackVst(track.id, null);
+          }
+          resetSlotState();
           renderList();
           renderDetails();
         });
@@ -312,11 +470,11 @@ export function createVstPanel(): VstPanel {
     }
 
     if (current) {
-      renderCurrentSlot(track.id, current);
+      renderCurrentSlot(current);
     }
   }
 
-  function renderCurrentSlot(trackId: string, slot: VstSlot): void {
+  function renderCurrentSlot(slot: VstSlot): void {
     const section = el("section", "vst-params-section");
     const header = el("div", "vst-params-head");
     header.append(el("h3", "", `Параметры: ${slot.name}`));
@@ -334,7 +492,7 @@ export function createVstPanel(): VstPanel {
       renderDetails();
       const result = await captureVstState(slot);
       if (result.ok && result.state) {
-        store.setTrackVstState(trackId, result.state);
+        setSlotState(result.state);
         stateStatus = "Состояние плагина сохранено в проект";
       } else {
         stateStatus = `Не удалось снять состояние: ${result.error || "пустой ответ плагина"}`;
@@ -355,7 +513,7 @@ export function createVstPanel(): VstPanel {
     }
 
     // Пресеты/программы плагина (IUnitInfo). Доступны для эффектов и инструментов.
-    section.append(renderProgramSection(trackId, slot));
+    section.append(renderProgramSection(slot));
 
     const key = slotKey(slot);
     if (parametersLoading && parametersFor === key) {
@@ -372,7 +530,7 @@ export function createVstPanel(): VstPanel {
       const values = slot.params;
       const shown = parameters.slice(0, MAX_VISIBLE_PARAMS);
       for (const parameter of shown) {
-        section.append(parameterRow(trackId, parameter, values[String(parameter.id)]));
+        section.append(parameterRow(parameter, values[String(parameter.id)]));
       }
       if (parameters.length > shown.length) {
         section.append(
@@ -388,11 +546,7 @@ export function createVstPanel(): VstPanel {
     details.append(section);
   }
 
-  function parameterRow(
-    trackId: string,
-    parameter: VstParameterInfo,
-    stored?: number
-  ): HTMLElement {
+  function parameterRow(parameter: VstParameterInfo, stored?: number): HTMLElement {
     const row = el("label", "vst-param");
     const top = el("div", "vst-param-top");
     const label = el("span", "", parameter.title);
@@ -414,7 +568,7 @@ export function createVstPanel(): VstPanel {
       value.textContent = formatNormalized(Number(input.value));
     });
     input.addEventListener("change", () => {
-      store.setTrackVstParam(trackId, String(parameter.id), Number(input.value));
+      setSlotParam(String(parameter.id), Number(input.value));
     });
 
     row.append(top, input);
@@ -422,10 +576,11 @@ export function createVstPanel(): VstPanel {
   }
 
   async function assignPlugin(
-    trackId: string,
     plugin: VstPluginInfo,
     requestedKind?: "effect" | "instrument"
   ): Promise<void> {
+    const target = panelTarget;
+    const trackId = store.selectedTrack?.id;
     // Если клиент выбрал «инструмент», доверяем выбору пользователя.
     const hinted = plugin.hintedKind === "unknown" ? undefined : plugin.hintedKind;
     const slot: VstSlot = {
@@ -450,13 +605,21 @@ export function createVstPanel(): VstPanel {
         // Оставляем как есть.
       }
     }
-    store.setTrackVst(trackId, slot);
-    parameters = [];
-    parametersFor = "";
-    parametersError = "";
-    stateStatus = "";
-    programs = [];
-    programsError = "";
+    if (panelTarget !== target) return;
+    if (target === "master") {
+      // Мастер-слот работает только как эффект.
+      slot.kind = "effect";
+      store.setMasterVst(slot);
+    } else if (typeof target === "object") {
+      // Слот группы тоже работает только как эффект.
+      slot.kind = "effect";
+      store.setGroupVst(target.groupId, slot);
+    } else if (trackId) {
+      store.setTrackVst(trackId, slot);
+    } else {
+      return;
+    }
+    resetSlotState();
     selected = plugin;
     renderList();
     renderDetails();
@@ -489,7 +652,7 @@ export function createVstPanel(): VstPanel {
   }
 
   /** Секция выбора пресета/программы плагина. */
-  function renderProgramSection(trackId: string, slot: VstSlot): HTMLElement {
+  function renderProgramSection(slot: VstSlot): HTMLElement {
     const wrap = el("div", "vst-programs");
 
     const row = el("div", "vst-param-top");
@@ -535,11 +698,11 @@ export function createVstPanel(): VstPanel {
     select.addEventListener("change", () => {
       const value = select.value;
       if (!value) {
-        store.setTrackVstProgram(trackId, null);
+        setSlotProgram(null);
         return;
       }
       const unitId = Number(select.selectedOptions[0]?.dataset.unitId ?? programs[0]?.unitId);
-      store.setTrackVstProgram(trackId, { unitId, programIndex: Number(value) });
+      setSlotProgram({ unitId, programIndex: Number(value) });
     });
 
     wrap.append(select);
@@ -547,7 +710,7 @@ export function createVstPanel(): VstPanel {
   }
 
   function isCurrent(plugin: VstPluginInfo): boolean {
-    const slot = store.selectedTrack?.vst;
+    const slot = targetSlot();
     return !!slot && samePlugin(plugin, pluginFromSlot(slot));
   }
 

@@ -22,6 +22,7 @@ import {
   type Track,
   type TrackEffects,
   type VstSlot,
+  type GroupBus,
 } from "./types";
 import { parseProject } from "./schemas";
 import { history } from "./history";
@@ -389,6 +390,209 @@ export class Store {
     if (!track?.vst) return;
     this.snapshot();
     track.vst.state = state;
+    this.changed();
+    this.onVstChange?.();
+  }
+
+  // --- VST3 на мастер-шине ---
+
+  /** Назначает или снимает VST3-эффект на мастер-шине. */
+  setMasterVst(vst: VstSlot | null): void {
+    this.snapshot();
+    this.project.masterVst = vst;
+    this.changed();
+    this.onVstChange?.();
+  }
+
+  /** Меняет один нормализованный параметр мастер-VST (0..1). */
+  setMasterVstParam(paramId: string, value: number): void {
+    const vst = this.project.masterVst;
+    if (!vst) return;
+    this.snapshot();
+    vst.params[paramId] = Math.min(1, Math.max(0, value));
+    this.changed();
+    this.onVstChange?.();
+  }
+
+  /** Выбирает пресет/программу мастер-VST. */
+  setMasterVstProgram(program: VstSlot["program"]): void {
+    const vst = this.project.masterVst;
+    if (!vst) return;
+    this.snapshot();
+    vst.program = program;
+    this.changed();
+    this.onVstChange?.();
+  }
+
+  /** Включает или выключает мастер-VST без удаления настроек. */
+  setMasterVstEnabled(enabled: boolean): void {
+    const vst = this.project.masterVst;
+    if (!vst) return;
+    this.snapshot();
+    vst.enabled = enabled;
+    this.changed();
+    this.onVstChange?.();
+  }
+
+  /** Сохраняет бинарное состояние мастер-VST (Base64) в проект. */
+  setMasterVstState(state: string): void {
+    const vst = this.project.masterVst;
+    if (!vst) return;
+    this.snapshot();
+    vst.state = state;
+    this.changed();
+    this.onVstChange?.();
+  }
+
+  // --- Групповые шины ---
+
+  groupById(groupId: string): GroupBus | undefined {
+    return this.project.groups.find((group) => group.id === groupId);
+  }
+
+  /** Создаёт новую групповую шину и возвращает её ID. */
+  addGroup(): string {
+    const index = this.project.groups.length + 1;
+    let name = `Группа ${index}`;
+    let suffix = index;
+    while (this.project.groups.some((group) => group.name === name)) {
+      suffix += 1;
+      name = `Группа ${suffix}`;
+    }
+    const group: GroupBus = {
+      id: makeId(),
+      name,
+      color: TRACK_COLORS[this.project.groups.length % TRACK_COLORS.length] ?? "#4dc9ff",
+      parentId: null,
+      volume: 0.8,
+      pan: 0,
+      mute: false,
+      vst: null,
+    };
+    this.snapshot();
+    this.project.groups.push(group);
+    this.changed();
+    return group.id;
+  }
+
+  removeGroup(groupId: string): void {
+    const index = this.project.groups.findIndex((group) => group.id === groupId);
+    if (index < 0) return;
+    this.snapshot();
+    this.project.groups.splice(index, 1);
+    for (const group of this.project.groups) {
+      if (group.parentId === groupId) group.parentId = null;
+    }
+    for (const pattern of this.project.patterns) {
+      for (const track of pattern.tracks) {
+        if (track.groupId === groupId) track.groupId = null;
+      }
+    }
+    this.changed();
+    this.onVstChange?.();
+  }
+
+  /**
+   * Назначает родительскую группу (вложенность) или null — напрямую в мастер.
+   * Циклы (группа внутри себя или своих потомков) отклоняются.
+   */
+  setGroupParent(groupId: string, parentId: string | null): void {
+    const group = this.groupById(groupId);
+    if (!group) return;
+    let nextParent: string | null = null;
+    if (parentId && parentId !== groupId && this.groupById(parentId)) {
+      let cursor: string | null = parentId;
+      const seen = new Set<string>();
+      while (cursor) {
+        if (cursor === groupId) return; // цикл
+        if (seen.has(cursor)) return;
+        seen.add(cursor);
+        cursor = this.groupById(cursor)?.parentId ?? null;
+      }
+      nextParent = parentId;
+    }
+    if (group.parentId === nextParent) return;
+    this.snapshot();
+    group.parentId = nextParent;
+    this.changed();
+    this.onVstChange?.();
+  }
+
+  setGroupVolume(groupId: string, volume: number): void {
+    const group = this.groupById(groupId);
+    if (!group) return;
+    this.snapshot();
+    group.volume = Math.min(1, Math.max(0, volume));
+    this.changed();
+  }
+
+  setGroupPan(groupId: string, pan: number): void {
+    const group = this.groupById(groupId);
+    if (!group) return;
+    this.snapshot();
+    group.pan = Math.min(1, Math.max(-1, pan));
+    this.changed();
+  }
+
+  toggleGroupMute(groupId: string): void {
+    const group = this.groupById(groupId);
+    if (!group) return;
+    this.snapshot();
+    group.mute = !group.mute;
+    this.changed();
+  }
+
+  /** Маршрутизирует дорожку в группу (groupId = null — напрямую в мастер). */
+  setTrackGroup(trackId: string, groupId: string | null): void {
+    const track = this.trackById(trackId);
+    if (!track) return;
+    this.snapshot();
+    track.groupId = groupId && this.groupById(groupId) ? groupId : null;
+    this.changed();
+    this.onVstChange?.();
+  }
+
+  setGroupVst(groupId: string, vst: VstSlot | null): void {
+    const group = this.groupById(groupId);
+    if (!group) return;
+    this.snapshot();
+    group.vst = vst;
+    this.changed();
+    this.onVstChange?.();
+  }
+
+  setGroupVstParam(groupId: string, paramId: string, value: number): void {
+    const vst = this.groupById(groupId)?.vst;
+    if (!vst) return;
+    this.snapshot();
+    vst.params[paramId] = Math.min(1, Math.max(0, value));
+    this.changed();
+    this.onVstChange?.();
+  }
+
+  setGroupVstProgram(groupId: string, program: VstSlot["program"]): void {
+    const vst = this.groupById(groupId)?.vst;
+    if (!vst) return;
+    this.snapshot();
+    vst.program = program;
+    this.changed();
+    this.onVstChange?.();
+  }
+
+  setGroupVstEnabled(groupId: string, enabled: boolean): void {
+    const vst = this.groupById(groupId)?.vst;
+    if (!vst) return;
+    this.snapshot();
+    vst.enabled = enabled;
+    this.changed();
+    this.onVstChange?.();
+  }
+
+  setGroupVstState(groupId: string, state: string): void {
+    const vst = this.groupById(groupId)?.vst;
+    if (!vst) return;
+    this.snapshot();
+    vst.state = state;
     this.changed();
     this.onVstChange?.();
   }

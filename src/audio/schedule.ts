@@ -43,6 +43,8 @@ export function getAutomatedValue(
 export interface LiveScheduleHooks {
   /** trackId → вход VST-потока (эффект на дорожке). */
   vstTargets?: Map<string, AudioNode>;
+  /** trackId → вход групповой шины (для дорожек без собственного VST-эффекта). */
+  groupTargets?: Map<string, AudioNode>;
   /** Дорожки с активным VSTi-потоком (озвучиваются MIDI-событиями). */
   vstInstruments?: Set<string>;
   /** Планирование MIDI-ноты для VSTi: время at и длительность в секундах. */
@@ -65,7 +67,8 @@ function voiceChain(
   trackEffects: TrackEffects,
   reverbBus?: AudioNode,
   delayBus?: AudioNode,
-  vstTarget?: AudioNode
+  vstTarget?: AudioNode,
+  groupTarget?: AudioNode
 ) {
   const gain = ctx.createGain();
   gain.gain.value = volume;
@@ -81,8 +84,8 @@ function voiceChain(
   if (vstTarget) {
     tail.connect(vstTarget);
   } else {
-    // Сухой сигнал (напрямую в мастер)
-    tail.connect(dest);
+    // Сухой сигнал: в групповую шину, если назначена, иначе напрямую в мастер.
+    tail.connect(groupTarget ?? dest);
 
     // Посылы на эффекты (параллельно)
     if (trackEffects?.reverb?.enabled && reverbBus && trackEffects.reverb.mix > 0) {
@@ -148,6 +151,7 @@ export function scheduleStep(
     }
 
     const vstTarget = live?.vstTargets?.get(track.id);
+    const groupTarget = live?.groupTargets?.get(track.id);
 
     if (track.kind === "drum") {
       if (!track.steps[step]) continue;
@@ -159,7 +163,8 @@ export function scheduleStep(
         track.effects,
         reverbBus,
         delayBus,
-        vstTarget
+        vstTarget,
+        groupTarget
       );
       triggerDrum(ctx, chain.input, track.voice, at, 1, () => chain.dispose());
       continue;
@@ -179,7 +184,8 @@ export function scheduleStep(
           track.effects,
           reverbBus,
           delayBus,
-          vstTarget
+          vstTarget,
+          groupTarget
         );
         playSample(ctx, chain.input, buffer, at, note.pitch, note.velocity, () => chain.dispose());
       }
@@ -200,7 +206,8 @@ export function scheduleStep(
         track.effects,
         reverbBus,
         delayBus,
-        vstTarget
+        vstTarget,
+        groupTarget
       );
       playNote(
         ctx,

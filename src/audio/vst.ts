@@ -230,18 +230,26 @@ export async function renderVstInstrument(
 }
 
 /** Собирает все включённые VST-вставки проекта (для подтверждения перед экспортом). */
-export function collectVstSlots(patterns: { tracks: VstSlotHolder[] }[]): VstSlot[] {
+export function collectVstSlots(
+  patterns: { tracks: VstSlotHolder[] }[],
+  masterVst?: VstSlot | null,
+  groups?: { vst?: VstSlot | null }[]
+): VstSlot[] {
   const result: VstSlot[] = [];
   const seen = new Set<string>();
+  const add = (slot: VstSlot | null | undefined) => {
+    if (!slot?.enabled) return;
+    const key = `${slot.path}|${slot.classId}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    result.push(slot);
+  };
   for (const pattern of patterns) {
-    for (const track of pattern.tracks) {
-      const slot = track.vst;
-      if (!slot?.enabled) continue;
-      const key = `${slot.path}|${slot.classId}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      result.push(slot);
-    }
+    for (const track of pattern.tracks) add(track.vst);
+  }
+  add(masterVst);
+  if (groups) {
+    for (const group of groups) add(group.vst);
   }
   return result;
 }

@@ -105,6 +105,8 @@ const TrackBaseSchema = z.object({
   color: z.string().default("#7c5cff"),
   automation: AutomationSchema,
   effects: TrackEffectsSchema,
+  /** ID групповой шины, в которую маршрутизируется дорожка (null — сразу в мастер). */
+  groupId: z.string().nullable().default(null),
   /** VST3-эффект в разрыве дорожки; применяется при экспорте WAV. */
   vst: VstSlotSchema.nullable().default(null),
 });
@@ -160,6 +162,21 @@ export const SceneSchema = z.object({
   sequence: z.array(z.string()).default([]),
 });
 
+// --- Групповые шины (группы) ---
+
+export const GroupBusSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1).default("Группа"),
+  color: z.string().default("#4dc9ff"),
+  /** Родительская группа (ID) или null — группа идёт напрямую в мастер. */
+  parentId: z.string().nullable().default(null),
+  volume: z.number().min(0).max(1).default(0.8),
+  pan: z.number().min(-1).max(1).default(0),
+  mute: z.boolean().default(false),
+  /** VST3-эффект на групповой шине (обрабатывает сумму дорожек группы). */
+  vst: VstSlotSchema.nullable().default(null),
+});
+
 // --- Главная схема проекта ---
 
 export const ProjectSchema = z.object({
@@ -168,6 +185,10 @@ export const ProjectSchema = z.object({
   bpm: z.number().min(40).max(240).default(120),
   swing: z.number().min(0).max(0.5).default(0),
   master: z.number().min(0).max(1).default(0.9),
+  /** VST3-эффект на мастер-шине (обрабатывает итоговый микс). */
+  masterVst: VstSlotSchema.nullable().default(null),
+  /** Групповые шины: дорожки могут маршрутизироваться в группу, у группы свой VST3-слот. */
+  groups: z.array(GroupBusSchema).default([]),
   patterns: z.array(PatternSchema).min(1),
   scenes: z.array(SceneSchema).min(1),
   activePatternId: z.string().min(1),

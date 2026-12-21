@@ -11,6 +11,7 @@ import {
   TrackSchema,
   PatternSchema,
   SceneSchema,
+  GroupBusSchema,
   ProjectSchema,
 } from "./schemas";
 import { CURRENT_SCHEMA_VERSION } from "./migrations";
@@ -29,6 +30,7 @@ export type Track = z.infer<typeof TrackSchema>;
 
 export type Pattern = z.infer<typeof PatternSchema>;
 export type Scene = z.infer<typeof SceneSchema>;
+export type GroupBus = z.infer<typeof GroupBusSchema>;
 export type Project = z.infer<typeof ProjectSchema>;
 
 // --- Дополнительные типы ---
@@ -191,6 +193,7 @@ export function makeDrumTrack(
     color,
     automation: {},
     effects: JSON.parse(JSON.stringify(DEFAULT_EFFECTS)),
+    groupId: null,
     vst: null,
   };
 }
@@ -212,6 +215,7 @@ export function makeInstrumentTrack(
     color,
     automation: {},
     effects: JSON.parse(JSON.stringify(DEFAULT_EFFECTS)),
+    groupId: null,
     vst: null,
     params: { ...defaultSynth(), ...params },
   };
@@ -237,6 +241,7 @@ export function makeSamplerTrack(
     color,
     automation: {},
     effects: JSON.parse(JSON.stringify(DEFAULT_EFFECTS)),
+    groupId: null,
     vst: null,
   };
 }
@@ -333,6 +338,8 @@ export function demoProject(): Project {
     bpm: 128,
     swing: 0.08,
     master: 0.9,
+    masterVst: null,
+    groups: [],
     patterns: [mainPattern],
     scenes: [emptyScene],
     activePatternId: mainPattern.id,
@@ -356,6 +363,8 @@ export function emptyProject(): Project {
     bpm: 120,
     swing: 0,
     master: 0.9,
+    masterVst: null,
+    groups: [],
     patterns: [mainPattern],
     scenes: [emptyScene],
     activePatternId: mainPattern.id,

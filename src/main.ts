@@ -55,7 +55,10 @@ const topbar = createTopbar(engine, {
 const arranger = createArranger(engine);
 const pianoRoll = createPianoRoll(engine);
 const inspector = createInspector(engine, { onOpenVst: () => vstPanel.open() });
-const mixer = createMixer(engine);
+const mixer = createMixer(engine, {
+  onOpenMasterVst: () => vstPanel.open("master"),
+  onOpenGroupVst: (groupId) => vstPanel.open({ groupId }),
+});
 
 const app = document.getElementById("app");
 if (!app) throw new Error("Не найден корень интерфейса #app");
@@ -341,7 +344,9 @@ async function exportWav(): Promise<void> {
   const activePattern =
     store.project.patterns.find((pattern) => pattern.id === store.project.activePatternId) ??
     store.project.patterns[0];
-  const vstSlots = activePattern ? collectVstSlots([activePattern]) : [];
+  const vstSlots = activePattern
+    ? collectVstSlots([activePattern], store.project.masterVst, store.project.groups)
+    : [];
   if (vstSlots.length > 0) {
     const names = vstSlots
       .map((slot) => `${slot.name}${slot.vendor ? ` (${slot.vendor})` : ""}\n${slot.path}`)
