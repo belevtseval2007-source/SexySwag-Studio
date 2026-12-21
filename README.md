@@ -7,7 +7,7 @@
 Проект хранится в `.swagzip` — ZIP-архиве с `project.json`, внутри которого лежат все сэмплы в Base64.
 Экспорт — в WAV 16 бит / 44.1 кГц / стерео. VST3 применяются при рендере WAV; для live-воспроизведения доступно превью через пересчёт паттерна плагином.
 
-**Стек:** Electron 30, TypeScript 5.4 (strict), Vite 5, Zod, fflate, @tonejs/midi, split.js, nvst3-host.
+**Стек:** Electron 30, TypeScript 5.4 (strict), Vite 5, Zod, fflate, @tonejs/midi, split.js, nvst3-host. Для разработки — ESLint 10 и Prettier 3.
 
 ## Возможности
 
@@ -90,6 +90,20 @@ npm run build
 npm run typecheck
 ```
 
+Проверка стиля кода (ESLint + Prettier):
+
+```bash
+npm run lint
+npm run format
+```
+
+Автоисправление нарушений:
+
+```bash
+npm run lint:fix
+npm run format:fix
+```
+
 Смоук-тест:
 
 ```bash
@@ -144,7 +158,7 @@ npm run smoke
 
 ```text
 .github/
-  workflows/ci.yml      — CI на GitHub Actions: typecheck + smoke
+  workflows/ci.yml      — CI на GitHub Actions: format + lint + typecheck + smoke
 electron/
   main.cjs              — главный процесс: окно, меню, диалоги, IPC (WAV, MIDI, сэмплы, VST3)
   preload.cjs           — безопасный мост bridge() для renderer-процесса
@@ -171,7 +185,7 @@ src/
     mixer.ts            — стрипы дорожек и мастер-канал
     vst-panel.ts        — окно сканирования, выбора и настройки VST3
   schemas.ts            — Zod-схемы проекта и функция parseProject()
-  migrations.ts         — миграции версий (1 → 2 → 3)
+  migrations.ts         — миграции версий (1 → 2 → 3 → 4)
   zip.ts                — упаковка и распаковка ZIP через fflate
   types.ts              — модель данных и фабрики сущностей
   state.ts              — Store: проект, подписчики, мутации, автосохранение, ZIP
@@ -185,7 +199,10 @@ scripts/
 index.html              — HTML-оболочка и CSP
 vite.config.ts          — Vite: base './', realpath для кириллицы, target chrome126
 tsconfig.json           — TypeScript strict, ES2022, bundler resolution
-package.json            — скрипты dev/build/start/typecheck/smoke и зависимости
+eslint.config.mjs       — flat-конфиг ESLint: JS/TS, глобалы браузера и Node, игноры
+.prettierrc             — правила форматирования Prettier
+.prettierignore         — исключения Prettier (сборка, lock-файл, бинарники, документация)
+package.json            — скрипты dev/build/start/typecheck/lint/format/smoke и зависимости
 start.bat               — запуск собранного приложения двойным кликом
 dev.bat                 — запуск режима разработки двойным кликом
 ROADMAP.md              — план развития и статус пунктов
@@ -250,8 +267,10 @@ VST3-плагины — нативный код, поэтому они не за
 `.github/workflows/ci.yml` запускается при push и pull request в `main`/`master`:
 
 1. `npm ci`;
-2. `npm run typecheck`;
-3. `npm run smoke` в виртуальном дисплее `xvfb` с `--no-sandbox`.
+2. `npm run format` — проверка форматирования Prettier;
+3. `npm run lint` — ESLint с `--max-warnings=0`;
+4. `npm run typecheck`;
+5. `npm run smoke` в виртуальном дисплее `xvfb` с `--no-sandbox`.
 
 ### Раскладка и безопасность
 Для изменения размеров панелей используется Split.js. Арранжировка защищена от закрытия, Piano Roll и микшер можно свернуть, закрыть или скрыть через верхнюю панель.
@@ -271,8 +290,7 @@ Windows может вернуть путь в коротком 8.3-формат�
 - Нет вставки VST3 на мастер-шину (только дорожки) и нет браузера пресетов с сохранением внутри плагина.
 - Только тёмная тема.
 - В Piano Roll нет копирования/вставки, выделения рамкой и масштабирования.
-- Нет юнит-тестов: проверяются типы и смоук-тест.
-- Нет ESLint/Prettier.
+- Нет юнит-тестов: проверяются типы, стиль кода (ESLint/Prettier) и смоук-тест.
 
 Подробный план — в [ROADMAP.md](ROADMAP.md).
 
