@@ -33,6 +33,7 @@
 - [x] **Миграция схемы v6 → v7**: у групп появляется поле `parentId`.
 - [x] **Линтер и форматтер**: ESLint 10 (flat-конфиг) + Prettier 3 для единого стиля кода; скрипты `lint`, `lint:fix`, `format`, `format:fix`, проверка в CI.
 - [x] **Сборка дистрибутива (electron-builder)**: автономный NSIS-установщик Windows x64 `SexyGr/setup.exe` (прикрепляется к GitHub Releases; в git не хранится) с ярлыками на рабочем столе и в меню «Пуск» и встроенным Node.js 22 (`resources/node`) для VST3; `npm run pack` — unpacked-сборка в `SexyGr/win-unpacked`. `asarUnpack` для `nvst3-host`, `node-gyp-build`, `vst-worker.cjs` и `vst-host.cjs`; путь к worker выбирается из `app.asar.unpacked`.
+- [x] **Подпись кода (Authenticode)**: установщик и входящие exe подписываются при сборке через `CSC_LINK`/`CSC_KEY_PASSWORD`; в релизе v0.5.0 используется самоподписанный сертификат Sexyswag Studio (Windows может показывать «Неизвестный издатель»).
 
 ---
 
