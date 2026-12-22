@@ -2,7 +2,7 @@
 // Здесь описаны функции, которые обновляют структуру проекта с одной версии на другую.
 
 /** Текущая актуальная версия проекта. */
-export const CURRENT_SCHEMA_VERSION = 10;
+export const CURRENT_SCHEMA_VERSION = 12;
 
 type RawRecord = Record<string, unknown>;
 
@@ -198,6 +198,38 @@ function migrateFrom9To10(oldProject: RawRecord): RawRecord {
 }
 
 /**
+ * Миграция с версии 10 на версию 11: появляется библиотека пользовательских
+ * VST-пресетов проекта `vstPresets`.
+ */
+function migrateFrom10To11(oldProject: RawRecord): RawRecord {
+  const project = { ...oldProject };
+  if (!Array.isArray(project.vstPresets)) {
+    project.vstPresets = [];
+  }
+  project.schemaVersion = 11;
+  return project;
+}
+
+/**
+ * Миграция с версии 11 на версию 12: у VST-пресетов проекта появляется
+ * пометка «избранное» `favorite`.
+ */
+function migrateFrom11To12(oldProject: RawRecord): RawRecord {
+  const project = { ...oldProject };
+  if (Array.isArray(project.vstPresets)) {
+    project.vstPresets = project.vstPresets.map((preset: unknown) => {
+      if (!preset || typeof preset !== "object") return preset;
+      const record = preset as RawRecord;
+      return { ...record, favorite: record.favorite === true };
+    });
+  } else {
+    project.vstPresets = [];
+  }
+  project.schemaVersion = 12;
+  return project;
+}
+
+/**
  * Главная функция миграции.
  * Принимает любой объект (из JSON) и возвращает объект актуальной версии.
  */
@@ -242,6 +274,14 @@ export function migrateProject(raw: unknown): unknown {
   }
   if (version === 9) {
     project = migrateFrom9To10(project);
+    version = 10;
+  }
+  if (version === 10) {
+    project = migrateFrom10To11(project);
+    version = 11;
+  }
+  if (version === 11) {
+    project = migrateFrom11To12(project);
   }
 
   return project;

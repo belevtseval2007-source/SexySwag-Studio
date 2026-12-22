@@ -65,6 +65,28 @@ export const VstSlotSchema = z.object({
   state: z.string().default(""),
 });
 
+/** Сохранённый пользователем пресет VST3-плагина в библиотеке проекта. */
+export const VstPresetSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  /** Идентификатор плагина, для которого сохранён пресет. */
+  path: z.string().min(1),
+  classId: z.string().default(""),
+  pluginName: z.string().default("VST3"),
+  /** Выбранная программа плагина на момент сохранения (если была). */
+  program: z
+    .object({
+      unitId: z.number().int(),
+      programIndex: z.number().int().min(0),
+    })
+    .nullable()
+    .default(null),
+  params: z.record(z.string(), z.number().min(0).max(1)).default({}),
+  state: z.string().default(""),
+  /** Пометка «избранное» в браузере пресетов проекта. */
+  favorite: z.boolean().default(false),
+});
+
 export const TrackEffectsSchema = z
   .object({
     reverb: z
@@ -219,6 +241,8 @@ export const ProjectSchema = z.object({
   masterVst: VstSlotSchema.nullable().default(null),
   /** Групповые шины: дорожки могут маршрутизироваться в группу, у группы свой VST3-слот. */
   groups: z.array(GroupBusSchema).default([]),
+  /** Библиотека пользовательских VST-пресетов проекта. */
+  vstPresets: z.array(VstPresetSchema).default([]),
   patterns: z.array(PatternSchema).min(1),
   scenes: z.array(SceneSchema).min(1),
   activePatternId: z.string().min(1),

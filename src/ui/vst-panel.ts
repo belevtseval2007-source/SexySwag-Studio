@@ -1,6 +1,7 @@
 // Окно VST3: скан плагинов, назначение на выбранную дорожку, параметры и пресеты.
-import { store } from "../state";
+import { store, type VstSlotTarget } from "../state";
 import { bridge } from "../bridge";
+import { exportVstPresetsJson, parseVstPresetsJson } from "../vst-preset-io";
 import {
   captureVstState,
   chooseVstDirectory,
@@ -9,7 +10,14 @@ import {
   loadVstPrograms,
   scanVstPlugins,
 } from "../audio/vst";
-import type { GroupBus, VstParameterInfo, VstPluginInfo, VstScanError, VstSlot } from "../types";
+import type {
+  GroupBus,
+  VstParameterInfo,
+  VstPluginInfo,
+  VstPreset,
+  VstScanError,
+  VstSlot,
+} from "../types";
 import type { VstProgram } from "../audio/vst";
 
 export type VstPanelTarget = "track" | "master" | { groupId: string };
@@ -20,6 +28,8 @@ export interface VstPanel {
 }
 
 const MAX_VISIBLE_PARAMS = 200;
+
+type PresetSort = "default" | "name" | "plugin" | "favorite";
 
 export function createVstPanel(): VstPanel {
   const overlay = el("div", "vst-overlay");
@@ -70,7 +80,7 @@ export function createVstPanel(): VstPanel {
   footer.textContent =
     "VST3 — нативный код. Устанавливайте только доверенные плагины. " +
     "Эффекты обрабатывают сигнал дорожки, VSTi-инструменты озвучиваются из MIDI. " +
-    "При воспроизведении плагин обрабатывает звук в реальном времени; параметры и пресеты применяются на лету.";
+    "При воспроизведении плагин обрабатывает звук в реальном времени; параметры, программы и пресеты проекта применяются на лету.";
   modal.append(head, target, toolbar, body, footer);
   overlay.append(modal);
   document.body.append(overlay);
@@ -90,6 +100,16 @@ export function createVstPanel(): VstPanel {
   let stateStatus = "";
   let filter = "";
   let panelTarget: VstPanelTarget = "track";
+  let presetQuery = "";
+  let presetOnlyCurrent = true;
+  let presetNameDraft = "";
+  let presetStatus = "";
+  let presetStatusKind: "info" | "ok" | "error" = "info";
+  let presetSaving = false;
+  let presetRenamingId: string | null = null;
+  let presetRenameDraft = "";
+  let presetFavoriteOnly = false;
+  let presetSort: PresetSort = "default";
 
   searchInput.addEventListener("input", () => {
     filter = searchInput.value.trim().toLowerCase();
@@ -121,6 +141,13 @@ export function createVstPanel(): VstPanel {
       return store.groupById(panelTarget.groupId)?.vst ?? null;
     }
     return store.selectedTrack?.vst ?? null;
+  }
+
+  function targetDescriptor(): VstSlotTarget | null {
+    if (panelTarget === "master") return "master";
+    if (typeof panelTarget === "object") return { groupId: panelTarget.groupId };
+    const track = store.selectedTrack;
+    return track ? { trackId: track.id } : null;
   }
 
   function setSlotParam(paramId: string, value: number): void {
@@ -163,6 +190,13 @@ export function createVstPanel(): VstPanel {
     stateStatus = "";
     programs = [];
     programsError = "";
+    presetQuery = "";
+    presetNameDraft = "";
+    presetStatus = "";
+    presetStatusKind = "info";
+    presetSaving = false;
+    presetRenamingId = null;
+    presetRenameDraft = "";
   }
 
   function updateTargetHeader(): void {
@@ -512,8 +546,9 @@ export function createVstPanel(): VstPanel {
       section.append(el("p", statusClass, stateStatus));
     }
 
-    // Пресеты/программы плагина (IUnitInfo). Доступны для эффектов и инструментов.
+    // Программы плагина (IUnitInfo) и библиотека собственных пресетов проекта.
     section.append(renderProgramSection(slot));
+    section.append(renderProjectPresetSection(slot));
 
     const key = slotKey(slot);
     if (parametersLoading && parametersFor === key) {
@@ -647,17 +682,520 @@ export function createVstPanel(): VstPanel {
   async function ensurePrograms(slot: VstSlot): Promise<void> {
     const result = await loadVstPrograms(slot);
     programs = result.ok && result.programs ? result.programs : [];
-    programsError = result.ok ? "" : result.error || "Пресеты недоступны";
+    programsError = result.ok ? "" : result.error || "Программы недоступны";
     renderDetails();
   }
 
-  /** Секция выбора пресета/программы плагина. */
+  async function captureSlotStateForPreset(
+    slot: VstSlot,
+    busyText: string
+  ): Promise<{ state: string; suffix: string } | null> {
+    const targetAtStart = panelTarget;
+    const state = slot.state;
+    if (!bridge()?.vst) return { state, suffix: " (без состояния плагина)" };
+    presetSaving = true;
+    presetStatus = busyText;
+    presetStatusKind = "info";
+    renderDetails();
+    const result = await captureVstState(slot);
+    presetSaving = false;
+    if (panelTarget !== targetAtStart || targetSlot() !== slot) return null;
+    if (result.ok && result.state) return { state: result.state, suffix: "" };
+    if (state) {
+      return { state, suffix: " (состояние плагина не снято — сохранено прежнее)" };
+    }
+    return { state, suffix: " (без состояния плагина)" };
+  }
+
+  async function saveProjectPreset(slot: VstSlot): Promise<void> {
+    const trimmed = presetNameDraft.trim();
+    if (!trimmed) {
+      presetStatus = "Введите название пресета";
+      presetStatusKind = "error";
+      renderDetails();
+      return;
+    }
+    if (presetSaving) return;
+    const captured = await captureSlotStateForPreset(slot, "Снимаю состояние плагина для пресета…");
+    if (!captured) return;
+    const created = store.saveVstPreset(trimmed, slot, captured.state);
+    if (!created) {
+      presetStatus = "Не удалось сохранить пресет";
+      presetStatusKind = "error";
+    } else {
+      presetNameDraft = "";
+      presetStatus = `Пресет «${created.name}» сохранён в проект${captured.suffix}`;
+      presetStatusKind = captured.suffix ? "info" : "ok";
+    }
+    renderDetails();
+  }
+
+  async function updateProjectPresetFromSlot(preset: VstPreset, slot: VstSlot): Promise<void> {
+    if (!sameSlotPlugin(slot, preset)) {
+      presetStatus = `Пресет создан для другого плагина (${preset.pluginName || "VST3"})`;
+      presetStatusKind = "error";
+      renderDetails();
+      return;
+    }
+    if (presetSaving) return;
+    const captured = await captureSlotStateForPreset(
+      slot,
+      "Снимаю состояние плагина для обновления пресета…"
+    );
+    if (!captured) return;
+    const error = store.updateVstPresetFromSlot(preset.id, slot, captured.state);
+    if (error) {
+      presetStatus = error;
+      presetStatusKind = "error";
+    } else {
+      presetStatus = `Пресет «${preset.name}» обновлён из текущего слота${captured.suffix}`;
+      presetStatusKind = captured.suffix ? "info" : "ok";
+    }
+    renderDetails();
+  }
+
+  function applyProjectPreset(preset: VstPreset): void {
+    const target = targetDescriptor();
+    if (!target) {
+      presetStatus = "VST3-слот не найден";
+      presetStatusKind = "error";
+      renderDetails();
+      return;
+    }
+    const error = store.applyVstPreset(preset.id, target);
+    presetStatus = error ?? `Пресет «${preset.name}» применён`;
+    presetStatusKind = error ? "error" : "ok";
+    if (!error) stateStatus = "";
+    renderDetails();
+  }
+
+  function deleteProjectPreset(preset: VstPreset): void {
+    if (presetRenamingId === preset.id) {
+      presetRenamingId = null;
+      presetRenameDraft = "";
+    }
+    store.deleteVstPreset(preset.id);
+    presetStatus = `Пресет «${preset.name}» удалён (можно отменить через Undo)`;
+    presetStatusKind = "ok";
+    renderDetails();
+  }
+
+  function toggleProjectPresetFavorite(preset: VstPreset): void {
+    const updated = store.toggleVstPresetFavorite(preset.id);
+    if (!updated) {
+      presetStatus = "Не удалось изменить избранное";
+      presetStatusKind = "error";
+    } else {
+      presetStatus = updated.favorite
+        ? `Пресет «${updated.name}» добавлен в избранное`
+        : `Пресет «${updated.name}» убран из избранного`;
+      presetStatusKind = "ok";
+    }
+    renderDetails();
+  }
+
+  function exportPresetFile(preset: VstPreset): void {
+    const blob = new Blob([exportVstPresetsJson([preset])], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `sexyswag-vst-preset-${safeFileName(preset.name)}.json`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    presetStatus = `Пресет «${preset.name}» экспортирован в JSON`;
+    presetStatusKind = "ok";
+    renderDetails();
+  }
+
+  function clearProjectPresets(): void {
+    const count = store.project.vstPresets.length;
+    if (count === 0) return;
+    if (
+      !window.confirm(`Удалить все пресеты проекта (${count})? Действие можно отменить через Undo.`)
+    ) {
+      return;
+    }
+    const removed = store.clearVstPresets();
+    presetRenamingId = null;
+    presetRenameDraft = "";
+    presetStatus = `Удалено пресетов: ${removed} (можно отменить через Undo)`;
+    presetStatusKind = "ok";
+    renderDetails();
+  }
+
+  function duplicateProjectPreset(preset: VstPreset): void {
+    const copy = store.duplicateVstPreset(preset.id);
+    if (!copy) {
+      presetStatus = "Не удалось дублировать пресет";
+      presetStatusKind = "error";
+    } else {
+      presetStatus = `Пресет «${preset.name}» дублирован как «${copy.name}»`;
+      presetStatusKind = "ok";
+    }
+    renderDetails();
+  }
+
+  function startPresetRename(preset: VstPreset): void {
+    presetRenamingId = preset.id;
+    presetRenameDraft = preset.name;
+    renderDetails();
+  }
+
+  function cancelPresetRename(): void {
+    presetRenamingId = null;
+    presetRenameDraft = "";
+    renderDetails();
+  }
+
+  function commitPresetRename(preset: VstPreset): void {
+    const oldName = preset.name;
+    const renamed = store.renameVstPreset(preset.id, presetRenameDraft);
+    if (!renamed) {
+      presetStatus = "Введите название пресета";
+      presetStatusKind = "error";
+      renderDetails();
+      return;
+    }
+    presetRenamingId = null;
+    presetRenameDraft = "";
+    presetStatus = `Пресет «${oldName}» переименован в «${renamed.name}»`;
+    presetStatusKind = "ok";
+    renderDetails();
+  }
+
+  function exportProjectPresets(): void {
+    const presets = store.project.vstPresets;
+    if (presets.length === 0) {
+      presetStatus = "В библиотеке проекта пока нет пресетов для экспорта";
+      presetStatusKind = "error";
+      renderDetails();
+      return;
+    }
+    const blob = new Blob([exportVstPresetsJson(presets)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "sexyswag-vst-presets.json";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    presetStatus = `Экспортировано пресетов: ${presets.length}`;
+    presetStatusKind = "ok";
+    renderDetails();
+  }
+
+  function importProjectPresetsText(text: string): void {
+    const parsed = parseVstPresetsJson(text);
+    if (parsed.error) {
+      presetStatus = `Ошибка импорта: ${parsed.error}`;
+      presetStatusKind = "error";
+      renderDetails();
+      return;
+    }
+    const result = store.importVstPresets(parsed.presets);
+    const skipped = parsed.skipped + result.skipped;
+    if (parsed.presets.length === 0) {
+      presetStatus =
+        skipped > 0
+          ? `В файле нет корректных пресетов (пропущено: ${skipped})`
+          : "В файле нет пресетов";
+      presetStatusKind = "error";
+    } else {
+      presetStatus = `Импортировано пресетов: ${result.imported}${skipped ? `, пропущено: ${skipped}` : ""}`;
+      presetStatusKind = result.imported > 0 ? "ok" : "info";
+    }
+    renderDetails();
+  }
+
+  /** Браузер собственных пресетов VST3, сохранённых в проекте. */
+  function renderProjectPresetSection(slot: VstSlot): HTMLElement {
+    const wrap = el("div", "vst-presets");
+    const head = el("div", "vst-params-head");
+    head.append(el("h3", "", "Пресеты проекта"));
+    wrap.append(head);
+    wrap.append(
+      el(
+        "p",
+        "vst-empty",
+        "Библиотека хранится в проекте (.swagzip): параметры, выбранная программа и состояние плагина. ★ — избранное, ⟳ — обновить из текущего слота, ⧉ — дубль, ✎ — имя, ↓ — экспорт, × — удаление."
+      )
+    );
+
+    const saveRow = el("div", "vst-preset-save");
+    const nameInput = document.createElement("input");
+    nameInput.type = "text";
+    nameInput.placeholder = "Название пресета";
+    nameInput.maxLength = 60;
+    nameInput.value = presetNameDraft;
+    nameInput.setAttribute("aria-label", "Название пресета VST");
+    nameInput.addEventListener("input", () => {
+      presetNameDraft = nameInput.value;
+    });
+    nameInput.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        void saveProjectPreset(slot);
+      }
+    });
+    const saveBtn = el("button", "mini", presetSaving ? "Сохраняю…" : "Сохранить пресет");
+    saveBtn.disabled = presetSaving;
+    saveBtn.title = "Сохранить параметры, программу и состояние плагина в библиотеку проекта";
+    saveBtn.addEventListener("click", () => void saveProjectPreset(slot));
+    saveRow.append(nameInput, saveBtn);
+    wrap.append(saveRow);
+
+    const ioRow = el("div", "vst-preset-io");
+    const exportBtn = el("button", "mini", "Экспорт JSON");
+    exportBtn.title = "Скачать все пресеты проекта в JSON-файл";
+    exportBtn.addEventListener("click", () => exportProjectPresets());
+    const importBtn = el("button", "mini", "Импорт JSON");
+    importBtn.title = "Загрузить пресеты из JSON-файла в текущий проект";
+    const fileInput = document.createElement("input");
+    fileInput.type = "file";
+    fileInput.accept = ".json,application/json";
+    fileInput.style.display = "none";
+    importBtn.addEventListener("click", () => fileInput.click());
+    fileInput.addEventListener("change", () => {
+      const file = fileInput.files?.[0];
+      if (!file) return;
+      void file
+        .text()
+        .then((text) => {
+          fileInput.value = "";
+          importProjectPresetsText(text);
+        })
+        .catch((error: unknown) => {
+          presetStatus = `Ошибка чтения файла: ${String(error)}`;
+          presetStatusKind = "error";
+          renderDetails();
+        });
+    });
+    const clearBtn = el("button", "mini danger", "Очистить");
+    clearBtn.title = "Удалить все пресеты проекта (можно отменить через Undo)";
+    clearBtn.disabled = store.project.vstPresets.length === 0;
+    clearBtn.addEventListener("click", () => clearProjectPresets());
+    ioRow.append(exportBtn, importBtn, clearBtn, fileInput);
+    wrap.append(ioRow);
+
+    const filters = el("div", "vst-preset-filters");
+    const search = document.createElement("input");
+    search.type = "search";
+    search.className = "vst-preset-search";
+    search.placeholder = "Поиск по названию или плагину…";
+    search.value = presetQuery;
+    const scopeLabel = el("label", "vst-preset-scope");
+    const scope = document.createElement("input");
+    scope.type = "checkbox";
+    scope.checked = presetOnlyCurrent;
+    scopeLabel.append(scope, el("span", "", "Только этот плагин"));
+    const favoriteLabel = el("label", "vst-preset-scope");
+    const favoriteOnly = document.createElement("input");
+    favoriteOnly.type = "checkbox";
+    favoriteOnly.checked = presetFavoriteOnly;
+    favoriteLabel.append(favoriteOnly, el("span", "", "Избранные"));
+    const sortSelect = document.createElement("select");
+    sortSelect.className = "vst-preset-sort";
+    sortSelect.title = "Сортировка пресетов";
+    const sortChoices: Array<[PresetSort, string]> = [
+      ["default", "По порядку"],
+      ["name", "По имени"],
+      ["plugin", "По плагину"],
+      ["favorite", "Избранные сверху"],
+    ];
+    for (const [value, label] of sortChoices) {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = label;
+      if (presetSort === value) option.selected = true;
+      sortSelect.append(option);
+    }
+    filters.append(search, scopeLabel, favoriteLabel, sortSelect);
+    wrap.append(filters);
+
+    const list = el("div", "vst-preset-list");
+    wrap.append(list);
+
+    const status = el(
+      "p",
+      presetStatusKind === "error"
+        ? "vst-error"
+        : presetStatusKind === "ok"
+          ? "vst-ok"
+          : "vst-empty",
+      presetStatus
+    );
+    if (!presetStatus) status.style.display = "none";
+    wrap.append(status);
+
+    const refreshList = (): void => {
+      list.replaceChildren();
+      const all = store.project.vstPresets;
+      const query = presetQuery.trim().toLowerCase();
+      const visible = all
+        .filter((preset) => {
+          if (presetOnlyCurrent && !sameSlotPlugin(slot, preset)) return false;
+          if (presetFavoriteOnly && !preset.favorite) return false;
+          if (!query) return true;
+          return `${preset.name} ${preset.pluginName}`.toLowerCase().includes(query);
+        })
+        .sort((a, b) => {
+          if (presetSort === "name") return a.name.localeCompare(b.name, "ru");
+          if (presetSort === "plugin") {
+            return (
+              (a.pluginName || "VST3").localeCompare(b.pluginName || "VST3", "ru") ||
+              a.name.localeCompare(b.name, "ru")
+            );
+          }
+          if (presetSort === "favorite") return Number(b.favorite) - Number(a.favorite);
+          return 0;
+        });
+      if (all.length === 0) {
+        list.append(
+          el(
+            "p",
+            "vst-empty",
+            "Сохранённых пресетов пока нет — настройте плагин и сохраните первый."
+          )
+        );
+        return;
+      }
+      if (visible.length === 0) {
+        list.append(el("p", "vst-empty", "Ничего не найдено по выбранным фильтрам."));
+        return;
+      }
+      for (const preset of visible) {
+        if (presetRenamingId === preset.id) {
+          const row = el("div", "vst-preset-item renaming");
+          const input = document.createElement("input");
+          input.type = "text";
+          input.className = "vst-preset-rename-input";
+          input.maxLength = 60;
+          input.value = presetRenameDraft;
+          input.setAttribute("aria-label", `Новое имя пресета ${preset.name}`);
+          input.addEventListener("input", () => {
+            presetRenameDraft = input.value;
+          });
+          input.addEventListener("keydown", (event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              event.stopPropagation();
+              commitPresetRename(preset);
+            } else if (event.key === "Escape") {
+              event.preventDefault();
+              event.stopPropagation();
+              cancelPresetRename();
+            }
+          });
+          const save = el("button", "mini vst-preset-rename-save", "✓");
+          save.title = "Сохранить название";
+          save.addEventListener("click", () => commitPresetRename(preset));
+          const cancel = el("button", "mini vst-preset-rename-cancel", "✕");
+          cancel.title = "Отменить переименование";
+          cancel.addEventListener("click", () => cancelPresetRename());
+          row.append(input, save, cancel);
+          list.append(row);
+          queueMicrotask(() => {
+            if (input.isConnected) {
+              input.focus();
+              input.select();
+            }
+          });
+          continue;
+        }
+
+        const row = el("div", "vst-preset-item");
+        const compatible = sameSlotPlugin(slot, preset);
+        const meta: string[] = [];
+        if (preset.program) meta.push("программа");
+        if (preset.state) meta.push("состояние");
+
+        const star = el(
+          "button",
+          `mini vst-preset-star${preset.favorite ? " active" : ""}`,
+          preset.favorite ? "★" : "☆"
+        );
+        star.title = preset.favorite ? "Убрать из избранного" : "Добавить в избранное";
+        star.setAttribute("aria-pressed", preset.favorite ? "true" : "false");
+        star.setAttribute(
+          "aria-label",
+          `${preset.favorite ? "Убрать из избранного" : "Добавить в избранное"}: ${preset.name}`
+        );
+        star.addEventListener("click", () => toggleProjectPresetFavorite(preset));
+        row.append(star);
+
+        const apply = el("button", "mini vst-preset-apply", preset.name);
+        apply.disabled = !compatible;
+        apply.title = compatible
+          ? `Применить пресет${meta.length ? ` (${meta.join(", ")})` : ""}`
+          : `Создан для другого плагина: ${preset.pluginName || "VST3"}`;
+        apply.addEventListener("click", () => applyProjectPreset(preset));
+        row.append(apply);
+        if (!presetOnlyCurrent) {
+          row.append(el("span", "vst-preset-plugin", preset.pluginName || "VST3"));
+        }
+
+        const update = el("button", "mini vst-preset-update", "⟳");
+        update.disabled = !compatible || presetSaving;
+        update.title = compatible
+          ? "Обновить пресет из текущего слота (параметры, программа и состояние)"
+          : `Создан для другого плагина: ${preset.pluginName || "VST3"}`;
+        update.setAttribute("aria-label", `Обновить пресет ${preset.name} из текущего слота`);
+        update.addEventListener("click", () => void updateProjectPresetFromSlot(preset, slot));
+        row.append(update);
+
+        const duplicate = el("button", "mini vst-preset-duplicate", "⧉");
+        duplicate.title = "Дублировать пресет";
+        duplicate.setAttribute("aria-label", `Дублировать пресет ${preset.name}`);
+        duplicate.addEventListener("click", () => duplicateProjectPreset(preset));
+        row.append(duplicate);
+
+        const rename = el("button", "mini vst-preset-rename", "✎");
+        rename.title = "Переименовать пресет";
+        rename.setAttribute("aria-label", `Переименовать пресет ${preset.name}`);
+        rename.addEventListener("click", () => startPresetRename(preset));
+        row.append(rename);
+
+        const exportOne = el("button", "mini vst-preset-export", "↓");
+        exportOne.title = "Экспортировать пресет в JSON-файл";
+        exportOne.setAttribute("aria-label", `Экспортировать пресет ${preset.name}`);
+        exportOne.addEventListener("click", () => exportPresetFile(preset));
+        row.append(exportOne);
+
+        const remove = el("button", "mini danger vst-preset-delete", "×");
+        remove.title = "Удалить пресет из проекта (можно отменить через Undo)";
+        remove.setAttribute("aria-label", `Удалить пресет ${preset.name}`);
+        remove.addEventListener("click", () => deleteProjectPreset(preset));
+        row.append(remove);
+        list.append(row);
+      }
+    };
+
+    search.addEventListener("input", () => {
+      presetQuery = search.value;
+      refreshList();
+    });
+    scope.addEventListener("change", () => {
+      presetOnlyCurrent = scope.checked;
+      refreshList();
+    });
+    favoriteOnly.addEventListener("change", () => {
+      presetFavoriteOnly = favoriteOnly.checked;
+      refreshList();
+    });
+    sortSelect.addEventListener("change", () => {
+      presetSort = sortSelect.value as PresetSort;
+      refreshList();
+    });
+    refreshList();
+    return wrap;
+  }
+
+  /** Секция выбора программы плагина (IUnitInfo). */
   function renderProgramSection(slot: VstSlot): HTMLElement {
     const wrap = el("div", "vst-programs");
 
     const row = el("div", "vst-param-top");
-    const label = el("span", "", "Пресет");
-    const refresh = el("button", "mini", "Обновить пресеты");
+    const label = el("span", "", "Программа плагина");
+    const refresh = el("button", "mini", "Обновить программы");
     row.append(label, refresh);
     refresh.addEventListener("click", () => void ensurePrograms(slot));
 
@@ -669,7 +1207,7 @@ export function createVstPanel(): VstPanel {
     }
 
     if (programs.length === 0) {
-      wrap.append(el("p", "vst-empty", "Плагин не сообщает пресетов/программ."));
+      wrap.append(el("p", "vst-empty", "Плагин не сообщает программ."));
       return wrap;
     }
 
@@ -738,6 +1276,25 @@ function samePlugin(a: VstPluginInfo, b: VstPluginInfo): boolean {
 
 function slotKey(slot: VstSlot): string {
   return `${slot.path.toLowerCase()}|${slot.classId.toLowerCase()}`;
+}
+
+function sameSlotPlugin(
+  slot: Pick<VstSlot, "path" | "classId">,
+  preset: Pick<VstPreset, "path" | "classId">
+): boolean {
+  return (
+    slot.path.toLowerCase() === preset.path.toLowerCase() &&
+    slot.classId.toLowerCase() === preset.classId.toLowerCase()
+  );
+}
+
+function safeFileName(name: string): string {
+  const cleaned = name
+    .trim()
+    .replace(/[\\/:*?"<>|]+/g, "_")
+    .replace(/\s+/g, " ")
+    .slice(0, 80);
+  return cleaned || "preset";
 }
 
 function matchesFilter(plugin: VstPluginInfo, filter: string): boolean {

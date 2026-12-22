@@ -1363,6 +1363,131 @@ input[type="range"] {
   font-size: 11px;
 }
 
+.vst-presets {
+  margin: 8px 0 4px;
+  padding: 10px 0 4px;
+  border-top: 1px dashed rgba(42, 48, 64, 0.65);
+}
+
+.vst-preset-save,
+.vst-preset-filters,
+.vst-preset-io {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.vst-preset-io .mini {
+  flex: 1;
+}
+
+.vst-preset-filters {
+  flex-wrap: wrap;
+}
+
+.vst-preset-save input,
+.vst-preset-search {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--bg-cell);
+  outline: none;
+}
+
+.vst-preset-filters .vst-preset-search {
+  flex: 1 1 150px;
+}
+
+.vst-preset-sort {
+  padding: 4px 6px;
+  color: var(--text-1);
+  font-size: 11px;
+}
+
+.vst-preset-save input:focus,
+.vst-preset-search:focus {
+  border-color: var(--accent);
+}
+
+.vst-preset-scope {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-dim);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.vst-preset-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+  max-height: 180px;
+  overflow: auto;
+}
+
+.vst-preset-item {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.vst-preset-item .mini {
+  padding: 2px 5px;
+}
+
+.vst-preset-apply {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vst-preset-star.active {
+  color: var(--accent-2);
+  border-color: var(--accent);
+}
+
+.vst-preset-apply:disabled {
+  opacity: 0.55;
+}
+
+.vst-preset-plugin {
+  max-width: 92px;
+  overflow: hidden;
+  color: var(--text-dim);
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vst-preset-star,
+.vst-preset-duplicate,
+.vst-preset-update,
+.vst-preset-export,
+.vst-preset-rename,
+.vst-preset-rename-save,
+.vst-preset-rename-cancel,
+.vst-preset-delete {
+  flex: none;
+}
+
+.vst-preset-rename-input {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 6px;
+  border: 1px solid var(--accent);
+  border-radius: 5px;
+  background: var(--bg-cell);
+  outline: none;
+}
+
 .vst-unsupported {
   color: var(--danger) !important;
   font-size: 10px !important;

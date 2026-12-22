@@ -27,6 +27,7 @@ import {
   type Track,
   type TrackEffects,
   type VstSlot,
+  type VstPreset,
   type GroupBus,
 } from "./types";
 import { parseProject } from "./schemas";
@@ -38,6 +39,9 @@ import type { TrackPreset } from "./presets";
 const STORAGE_KEY = "sexyswag:autosave";
 
 type Listener = () => void;
+
+/** Куда применить сохранённый пресет VST3. */
+export type VstSlotTarget = "master" | { trackId: string } | { groupId: string };
 
 export function isInstrument(track: Track | null | undefined): track is InstrumentTrack {
   return !!track && track.kind === "instrument";
@@ -777,6 +781,180 @@ export class Store {
     this.onVstChange?.();
   }
 
+  // --- Библиотека VST3-пресетов проекта ---
+
+  vstPresetById(presetId: string): VstPreset | undefined {
+    return this.project.vstPresets.find((preset) => preset.id === presetId);
+  }
+
+  /** Сохраняет снимок текущего слота VST3 в библиотеку проекта. */
+  saveVstPreset(name: string, slot: VstSlot, stateOverride?: string): VstPreset | null {
+    const trimmed = name.trim();
+    if (!trimmed) return null;
+    const uniqueName = uniqueVstPresetName(
+      this.project.vstPresets,
+      vstPresetPluginKey(slot),
+      trimmed
+    );
+    const preset: VstPreset = {
+      id: makeId(),
+      name: uniqueName,
+      path: slot.path,
+      classId: slot.classId,
+      pluginName: slot.name,
+      program: slot.program ? { ...slot.program } : null,
+      params: { ...slot.params },
+      state: stateOverride ?? slot.state,
+      favorite: false,
+    };
+    this.snapshot();
+    this.project.vstPresets.push(preset);
+    this.changed();
+    return preset;
+  }
+
+  /**
+   * Переименовывает пресет в библиотеке проекта.
+   * Пустое имя отклоняется; совпадение имени у того же плагина получает суффикс.
+   */
+  renameVstPreset(presetId: string, name: string): VstPreset | null {
+    const preset = this.vstPresetById(presetId);
+    if (!preset) return null;
+    const trimmed = name.trim();
+    if (!trimmed) return null;
+    const uniqueName = uniqueVstPresetName(
+      this.project.vstPresets,
+      vstPresetPluginKey(preset),
+      trimmed,
+      presetId
+    );
+    if (preset.name === uniqueName) return preset;
+    this.snapshot();
+    preset.name = uniqueName;
+    this.changed();
+    return preset;
+  }
+
+  /**
+   * Создаёт независимую копию пресета с новым id и уникальным именем
+   * (при совпадении имени у того же плагина — суффикс « (2)»).
+   */
+  duplicateVstPreset(presetId: string): VstPreset | null {
+    const preset = this.vstPresetById(presetId);
+    if (!preset) return null;
+    const uniqueName = uniqueVstPresetName(
+      this.project.vstPresets,
+      vstPresetPluginKey(preset),
+      preset.name
+    );
+    const copy: VstPreset = {
+      ...preset,
+      id: makeId(),
+      name: uniqueName,
+      program: preset.program ? { ...preset.program } : null,
+      params: { ...preset.params },
+    };
+    this.snapshot();
+    this.project.vstPresets.push(copy);
+    this.changed();
+    return copy;
+  }
+
+  /** Переключает пометку «избранное» у пресета проекта. */
+  toggleVstPresetFavorite(presetId: string): VstPreset | null {
+    const preset = this.vstPresetById(presetId);
+    if (!preset) return null;
+    this.snapshot();
+    preset.favorite = !preset.favorite;
+    this.changed();
+    return preset;
+  }
+
+  /** Обновляет параметры/программу/состояние пресета из текущего слота VST3. */
+  updateVstPresetFromSlot(presetId: string, slot: VstSlot, stateOverride?: string): string | null {
+    const preset = this.vstPresetById(presetId);
+    if (!preset) return "Пресет не найден";
+    if (!sameVstPlugin(slot, preset)) {
+      return `Пресет создан для другого плагина (${preset.pluginName})`;
+    }
+    this.snapshot();
+    preset.pluginName = slot.name;
+    preset.program = slot.program ? { ...slot.program } : null;
+    preset.params = { ...slot.params };
+    preset.state = stateOverride ?? slot.state;
+    this.changed();
+    return null;
+  }
+
+  /** Применяет пресет из библиотеки к слоту VST3 (только для его плагина). */
+  applyVstPreset(presetId: string, target: VstSlotTarget): string | null {
+    const preset = this.vstPresetById(presetId);
+    if (!preset) return "Пресет не найден";
+    const slot: VstSlot | null =
+      target === "master"
+        ? this.project.masterVst
+        : "groupId" in target
+          ? (this.groupById(target.groupId)?.vst ?? null)
+          : (this.trackById(target.trackId)?.vst ?? null);
+    if (!slot) return "VST3-слот не найден";
+    if (!sameVstPlugin(slot, preset)) {
+      return `Пресет создан для другого плагина (${preset.pluginName})`;
+    }
+    this.snapshot();
+    slot.program = preset.program ? { ...preset.program } : null;
+    slot.params = { ...preset.params };
+    slot.state = preset.state;
+    this.changed();
+    this.onVstChange?.();
+    return null;
+  }
+
+  deleteVstPreset(presetId: string): void {
+    const index = this.project.vstPresets.findIndex((preset) => preset.id === presetId);
+    if (index < 0) return;
+    this.snapshot();
+    this.project.vstPresets.splice(index, 1);
+    this.changed();
+  }
+
+  /** Удаляет все VST-пресеты проекта и возвращает их количество. */
+  clearVstPresets(): number {
+    const count = this.project.vstPresets.length;
+    if (count === 0) return 0;
+    this.snapshot();
+    this.project.vstPresets.splice(0, count);
+    this.changed();
+    return count;
+  }
+
+  /**
+   * Добавляет пресеты из импортированного файла в библиотеку проекта.
+   * Записи с уже существующим id (в проекте или в этом же файле) пропускаются.
+   */
+  importVstPresets(presets: VstPreset[]): { imported: number; skipped: number } {
+    const seen = new Set(this.project.vstPresets.map((preset) => preset.id));
+    const toAdd: VstPreset[] = [];
+    let skipped = 0;
+    for (const preset of presets) {
+      if (seen.has(preset.id)) {
+        skipped++;
+        continue;
+      }
+      seen.add(preset.id);
+      toAdd.push({
+        ...preset,
+        program: preset.program ? { ...preset.program } : null,
+        params: { ...preset.params },
+      });
+    }
+    if (toAdd.length > 0) {
+      this.snapshot();
+      this.project.vstPresets.push(...toAdd);
+      this.changed();
+    }
+    return { imported: toAdd.length, skipped };
+  }
+
   addNote(id: string, note: Note): void {
     const track = this.trackById(id);
     if (!track || (track.kind !== "instrument" && track.kind !== "sampler")) return;
@@ -941,6 +1119,39 @@ export class Store {
     track.automation[param] = [];
     this.changed();
   }
+}
+
+function sameVstPlugin(
+  slot: Pick<VstSlot, "path" | "classId">,
+  preset: Pick<VstPreset, "path" | "classId">
+): boolean {
+  return vstPresetPluginKey(slot) === vstPresetPluginKey(preset);
+}
+
+function vstPresetPluginKey(item: { path: string; classId: string }): string {
+  return `${item.path.toLowerCase()}|${item.classId.toLowerCase()}`;
+}
+
+function uniqueVstPresetName(
+  presets: readonly VstPreset[],
+  pluginKey: string,
+  requested: string,
+  excludeId?: string
+): string {
+  let uniqueName = requested;
+  let suffix = 2;
+  while (
+    presets.some(
+      (preset) =>
+        preset.id !== excludeId &&
+        preset.name.toLowerCase() === uniqueName.toLowerCase() &&
+        vstPresetPluginKey(preset) === pluginKey
+    )
+  ) {
+    uniqueName = `${requested} (${suffix})`;
+    suffix += 1;
+  }
+  return uniqueName;
 }
 
 function voiceName(voice: DrumVoice): string {

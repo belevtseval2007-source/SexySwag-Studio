@@ -191,13 +191,13 @@ describe("аудиодорожка и запись голоса", () => {
     }
   });
 
-  it("мигрирует проект девятой версии на десятую", async () => {
+  it("мигрирует проект девятой версии до актуальной", async () => {
     const { migrateProject } = await import("./migrations");
     const migrated = migrateProject({ schemaVersion: 9, name: "Старый" }) as {
       schemaVersion: number;
       name: string;
     };
-    expect(migrated.schemaVersion).toBe(10);
+    expect(migrated.schemaVersion).toBe(12);
     expect(migrated.name).toBe("Старый");
   });
 
@@ -228,6 +228,7 @@ describe("аудиодорожка и запись голоса", () => {
       master: 0.9,
       masterVst: null,
       groups: [],
+      vstPresets: [],
       patterns: [pattern],
       scenes: [{ id: "s1", name: "Сцена", sequence: ["p1"] }],
       activePatternId: "p1",
@@ -322,6 +323,7 @@ describe("аудиодорожка и запись голоса", () => {
       master: 0.9,
       masterVst: null,
       groups: [],
+      vstPresets: [],
       patterns: [pattern],
       scenes: [{ id: "s1", name: "Сцена", sequence: ["p1"] }],
       activePatternId: "p1",
@@ -386,6 +388,7 @@ describe("аудиодорожка и запись голоса", () => {
       master: 0.9,
       masterVst: null,
       groups: [],
+      vstPresets: [],
       patterns: [pattern],
       scenes: [{ id: "s1", name: "Сцена", sequence: ["p1"] }],
       activePatternId: "p1",

@@ -107,7 +107,7 @@ describe("готовый бит", () => {
         tracks: Array<{ id: string; kind: string; loop?: boolean; startStep?: number }>;
       }>;
     };
-    expect(raw.schemaVersion).toBe(10);
+    expect(raw.schemaVersion).toBe(12);
     expect(raw.samples[sampleId]).toBe(base64);
     expect(raw.patterns[0]?.tracks.find((track) => track.id === id)).toMatchObject({
       kind: "beat",
@@ -239,6 +239,7 @@ describe("готовый бит", () => {
       master: 0.9,
       masterVst: null,
       groups: [],
+      vstPresets: [],
       patterns: [pattern],
       scenes: [{ id: "s1", name: "Сцена", sequence: ["p1"] }],
       activePatternId: "p1",
@@ -258,13 +259,13 @@ describe("готовый бит", () => {
     expect(swing).toBe(0);
   });
 
-  it("мигрирует проекты седьмой и восьмой версий на десятую", async () => {
+  it("мигрирует проекты седьмой и восьмой версий до актуальной", async () => {
     const { migrateProject } = await import("./migrations");
     const migrated = migrateProject({ schemaVersion: 7, name: "Старый" }) as {
       schemaVersion: number;
       name: string;
     };
-    expect(migrated.schemaVersion).toBe(10);
+    expect(migrated.schemaVersion).toBe(12);
     expect(migrated.name).toBe("Старый");
 
     const migrated8 = migrateProject({
@@ -290,7 +291,7 @@ describe("готовый бит", () => {
       schemaVersion: number;
       patterns: Array<{ tracks: Array<{ id: string; startStep?: number }> }>;
     };
-    expect(migrated8.schemaVersion).toBe(10);
+    expect(migrated8.schemaVersion).toBe(12);
     const tracks = migrated8.patterns[0]?.tracks ?? [];
     expect(tracks.find((track) => track.id === "b1")?.startStep).toBe(0);
     expect(tracks.find((track) => track.id === "b2")?.startStep).toBe(8);

@@ -5,6 +5,7 @@ import {
   NoteSchema,
   AutomationPointSchema,
   VstSlotSchema,
+  VstPresetSchema,
   DrumTrackSchema,
   InstrumentTrackSchema,
   SamplerTrackSchema,
@@ -25,6 +26,7 @@ export type SynthParams = z.infer<typeof SynthParamsSchema>;
 export type Note = z.infer<typeof NoteSchema>;
 export type AutomationPoint = z.infer<typeof AutomationPointSchema>;
 export type VstSlot = z.infer<typeof VstSlotSchema>;
+export type VstPreset = z.infer<typeof VstPresetSchema>;
 
 export type DrumTrack = z.infer<typeof DrumTrackSchema>;
 export type InstrumentTrack = z.infer<typeof InstrumentTrackSchema>;
@@ -392,6 +394,7 @@ export function demoProject(): Project {
     master: 0.9,
     masterVst: null,
     groups: [],
+    vstPresets: [],
     patterns: [mainPattern],
     scenes: [emptyScene],
     activePatternId: mainPattern.id,
@@ -417,6 +420,7 @@ export function emptyProject(): Project {
     master: 0.9,
     masterVst: null,
     groups: [],
+    vstPresets: [],
     patterns: [mainPattern],
     scenes: [emptyScene],
     activePatternId: mainPattern.id,
