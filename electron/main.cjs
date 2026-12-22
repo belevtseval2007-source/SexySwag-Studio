@@ -1,6 +1,6 @@
 // Главный процесс Electron: создаёт окно, меню и отвечает за работу с файлами.
 // Renderer-процесс не имеет прямого доступа к диску — только через IPC из preload.cjs.
-const { app, BrowserWindow, Menu, dialog, ipcMain } = require("electron");
+const { app, BrowserWindow, Menu, dialog, ipcMain, session } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs");
 const vstService = require("./vst-service.cjs");
@@ -139,6 +139,12 @@ function buildMenu() {
         { label: "Экспорт в MIDI…", click: () => send("menu", "exportMidi") },
         { label: "Импорт из MIDI…", click: () => send("menu", "importMidi") },
         { type: "separator" },
+        {
+          label: "Добавить готовый бит…",
+          accelerator: "CmdOrCtrl+B",
+          click: () => send("menu", "addBeat"),
+        },
+        { type: "separator" },
         { role: "quit", label: "Выход" },
       ],
     },
@@ -208,6 +214,27 @@ ipcMain.handle("audio:exportWav", async (_event, bytes, suggestedName) => {
 ipcMain.handle("sample:open", async () => {
   const { canceled, filePaths } = await dialog.showOpenDialog({
     title: "Выберите сэмпл",
+    filters: [AUDIO_FILTER],
+    properties: ["openFile"],
+  });
+  if (canceled || filePaths.length === 0) return { canceled: true };
+
+  try {
+    const data = fs.readFileSync(filePaths[0]);
+    return {
+      canceled: false,
+      data: data.toString("base64"),
+      name: path.basename(filePaths[0]),
+    };
+  } catch (error) {
+    return { canceled: false, error: String(error) };
+  }
+});
+
+// Загрузка готового бита (аудиофайла, который играет с начала проекта)
+ipcMain.handle("beat:open", async () => {
+  const { canceled, filePaths } = await dialog.showOpenDialog({
+    title: "Выберите готовый бит",
     filters: [AUDIO_FILTER],
     properties: ["openFile"],
   });
@@ -357,6 +384,13 @@ ipcMain.handle("vst:streamClose", async (_event, request) => {
 });
 
 app.whenReady().then(() => {
+  // Разрешаем приложению доступ к микрофону для записи голоса.
+  session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
+    callback(permission === "media");
+  });
+  session.defaultSession.setPermissionCheckHandler((_webContents, permission) => {
+    return permission === "media";
+  });
   buildMenu();
   createWindow();
   app.on("activate", () => {

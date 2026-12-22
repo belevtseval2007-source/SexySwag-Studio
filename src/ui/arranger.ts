@@ -2,22 +2,42 @@
 // Сетка перерисовывается целиком при изменении проекта — это дёшево (сотни div) и проще, чем точечные патчи.
 import { store, isInstrument } from "../state";
 import type { AudioEngine } from "../audio/engine";
-import { DRUM_VOICES, type DrumVoice, type Track, type AutomationParam, makeId } from "../types";
+import {
+  DRUM_VOICES,
+  type AudioClip,
+  type AudioTrack,
+  type DrumVoice,
+  type Track,
+  type AutomationParam,
+  makeId,
+} from "../types";
 import { bridge } from "../bridge";
-import { loadSample } from "../audio/sampler";
+import { getBuffer, loadSample } from "../audio/sampler";
 import { getProjectAudioContext } from "../audio/engine";
+import { stepDuration } from "../audio/schedule";
 
 export interface Arranger {
   element: HTMLElement;
   render(): void;
   /** Подсветка текущей колонки при воспроизведении. */
   setStep(step: number): void;
+  /** Шаг таймлайна под точкой окна (для drag & drop бита); null — вне сетки. */
+  stepFromPoint(clientX: number, clientY: number): number | null;
+}
+
+export interface ArrangerOptions {
+  /** Добавить готовый бит из аудиофайла (диалог открывает main.ts). */
+  onAddBeat?: () => void;
 }
 
 const CW = 26; // ширина шага, должна совпадать с --cw в стилях
+const STEP_W = CW + 2; // шаг сетки с промежутком
 const HEAD = 236; // ширина заголовка дорожки, должна совпадать с --head-w
+const CLIP_H = 28; // высота клипа аудиодорожки
+const CLIP_GAP = 4; // зазор между слоями дублей
+const CLIP_TOP = 4; // отступ сверху
 
-export function createArranger(engine: AudioEngine): Arranger {
+export function createArranger(engine: AudioEngine, options: ArrangerOptions = {}): Arranger {
   const root = document.createElement("section");
   root.className = "panel arranger";
 
@@ -38,6 +58,9 @@ export function createArranger(engine: AudioEngine): Arranger {
 
   // Текущий режим редактирования
   let editMode: "steps" | AutomationParam = "steps";
+  // Режим ножа для аудиоклипов и выбранный клип (для Delete).
+  let sliceMode = false;
+  let selectedClip: { trackId: string; clipId: string } | null = null;
 
   const spacer = document.createElement("div");
   spacer.className = "spacer";
@@ -60,12 +83,28 @@ export function createArranger(engine: AudioEngine): Arranger {
   addModeButton("Панорама", "pan");
   addModeButton("Фильтр", "cutoff");
 
+  const sliceButton = button("✂ Нож", () => {
+    sliceMode = !sliceMode;
+    sliceButton.classList.toggle("primary", sliceMode);
+    render();
+  });
+  sliceButton.title =
+    "Нож: клик по аудиоклипу разрежет его в месте клика (удерживайте Alt — без привязки к сетке)";
+  head.append(sliceButton);
+
   function updateModeButtons() {
     modeButtons.forEach((btn, i) => {
       const modes: ("steps" | AutomationParam)[] = ["steps", "volume", "pan", "cutoff"];
       btn.classList.toggle("primary", modes[i] === editMode);
     });
   }
+
+  const addBeatButton = button("＋ Бит", () => {
+    if (options.onAddBeat) options.onAddBeat();
+    else alert("Добавление готового бита доступно только в Electron");
+  });
+  addBeatButton.title =
+    "Добавить готовый бит (WAV/MP3/OGG); файл можно перетащить прямо на сетку — бит встанет на выбранный шаг";
 
   head.append(
     title("Дорожки"),
@@ -75,6 +114,8 @@ export function createArranger(engine: AudioEngine): Arranger {
     }),
     button("＋ Синт", () => store.addInstrumentTrack()),
     button("＋ Сэмплер", () => void addSampler()),
+    button("＋ Аудио", () => store.addAudioTrack()),
+    addBeatButton,
     button("Очистить выбранную", () => clearSelected())
   );
 
@@ -103,7 +144,8 @@ export function createArranger(engine: AudioEngine): Arranger {
     const track = store.selectedTrack;
     if (!track) return;
     if (track.kind === "drum") store.clearTrackSteps(track.id);
-    else store.clearNotes(track.id);
+    else if (track.kind === "instrument" || track.kind === "sampler") store.clearNotes(track.id);
+    else if (track.kind === "audio") store.clearAudioClips(track.id);
   }
 
   function render(): void {
@@ -118,11 +160,19 @@ export function createArranger(engine: AudioEngine): Arranger {
     container.className = `row${track.id === store.selectedTrackId ? " selected" : ""}`;
     container.style.flexDirection = "column"; // Чтобы холст был под дорожкой
 
+    // Перекрывающиеся дубли аудиоклипов раскладываются по слоям (как тейки).
+    const clipLayout = track.kind === "audio" ? computeClipLayers(track.clips) : null;
+    const rowHeight =
+      clipLayout && clipLayout.count > 1
+        ? Math.max(42, CLIP_TOP + clipLayout.count * (CLIP_H + CLIP_GAP))
+        : 42;
+    if (track.kind === "audio") container.style.height = `${rowHeight}px`;
+
     // --- ВЕРХНЯЯ ЧАСТЬ ДОРОЖКИ ---
     const rowMain = document.createElement("div");
     rowMain.style.display = "flex";
     rowMain.style.alignItems = "stretch";
-    rowMain.style.height = "42px";
+    rowMain.style.height = `${rowHeight}px`;
 
     const rowhead = document.createElement("div");
     rowhead.className = "rowhead";
@@ -150,7 +200,15 @@ export function createArranger(engine: AudioEngine): Arranger {
 
     const kind = document.createElement("span");
     kind.textContent =
-      track.kind === "drum" ? "ударные" : track.kind === "sampler" ? "сэмплер" : "синт";
+      track.kind === "drum"
+        ? "ударные"
+        : track.kind === "sampler"
+          ? "сэмплер"
+          : track.kind === "beat"
+            ? "бит"
+            : track.kind === "audio"
+              ? "аудио"
+              : "синт";
     sub.append(kind);
 
     if (track.vst) {
@@ -232,6 +290,27 @@ export function createArranger(engine: AudioEngine): Arranger {
         cells.append(cell);
       }
       rowMain.append(cells);
+    } else if (track.kind === "beat") {
+      const lane = document.createElement("div");
+      lane.className = "beat-lane";
+      lane.style.width = `${store.length * (CW + 2)}px`;
+      lane.title = "Перетащите сюда аудиофайл, чтобы добавить бит на таймлайн";
+
+      const clip = document.createElement("div");
+      clip.className = `beat-clip${track.loop ? " looped" : ""}`;
+      const visualStep = Math.min(track.startStep, Math.max(0, store.length - 1));
+      clip.style.left = `${2 + visualStep * (CW + 2)}px`;
+      clip.style.width = `${Math.max(3 * CW + 4, (store.length - visualStep) * (CW + 2) - 4)}px`;
+      clip.style.background = track.color;
+      clip.textContent = `▶ ${track.sampleName} · шаг ${track.startStep + 1}${track.loop ? " · цикл" : ""}`;
+      clip.title =
+        `Готовый бит «${track.name}» — старт с шага ${track.startStep + 1}` +
+        (track.loop ? ", зациклен" : "");
+      clip.addEventListener("click", () => store.select(track.id));
+      lane.append(clip);
+      rowMain.append(lane);
+    } else if (track.kind === "audio") {
+      rowMain.append(buildAudioLane(track, clipLayout ?? computeClipLayers(track.clips)));
     } else {
       const hint = document.createElement("div");
       hint.className = "cells";
@@ -366,6 +445,195 @@ export function createArranger(engine: AudioEngine): Arranger {
     return container;
   }
 
+  // --- Аудиодорожка: клипы с волной, перемещением, обрезкой и ножом ---
+
+  function audioLaneWidth(track: AudioTrack): number {
+    let end = store.length;
+    for (const clip of track.clips) {
+      end = Math.max(end, Math.ceil(clip.startStep + clip.lengthSteps));
+    }
+    return Math.max(1, end) * STEP_W;
+  }
+
+  function buildAudioLane(track: AudioTrack, layout: ClipLayout): HTMLElement {
+    const lane = document.createElement("div");
+    lane.className = "audio-lane";
+    lane.style.width = `${audioLaneWidth(track)}px`;
+    lane.title = sliceMode
+      ? "Нож: кликните по клипу, чтобы разрезать его в этом месте"
+      : "Клипы: тяните мышью, чтобы перемещать; за края — обрезать; двойной клик — разрез; Delete — удалить";
+    lane.addEventListener("pointerdown", (event) => {
+      if (event.target === lane) store.select(track.id);
+    });
+    for (const clip of track.clips) {
+      lane.append(buildAudioClip(track, clip, layout.layers.get(clip.id) ?? 0));
+    }
+    return lane;
+  }
+
+  function buildAudioClip(track: AudioTrack, clip: AudioClip, layer: number): HTMLElement {
+    const element = document.createElement("div");
+    element.className = "audio-clip";
+    if (layer > 0) element.classList.add("take-under");
+    element.style.top = `${CLIP_TOP + layer * (CLIP_H + CLIP_GAP)}px`;
+    const isSelected = selectedClip?.trackId === track.id && selectedClip?.clipId === clip.id;
+    if (isSelected) element.classList.add("selected");
+    if (sliceMode) element.classList.add("slice-ready");
+    element.style.background = track.color;
+
+    const buffer = getBuffer(clip.sampleId);
+    const sd = stepDuration(store.project.bpm);
+    const durationSteps = buffer ? buffer.duration / sd : Infinity;
+
+    const canvas = document.createElement("canvas");
+    canvas.className = "audio-wave";
+    const label = document.createElement("span");
+    label.className = "audio-clip-label";
+    element.append(canvas, label);
+
+    let leftStep = clip.startStep;
+    let offsetSteps = clip.offsetSteps;
+    let lengthSteps = clip.lengthSteps;
+
+    const layout = (): void => {
+      element.style.left = `${leftStep * STEP_W}px`;
+      element.style.width = `${Math.max(18, lengthSteps * STEP_W)}px`;
+      label.textContent = clip.sampleName;
+      element.title =
+        `${clip.sampleName}: шаг ${(clip.startStep + 1).toFixed(2)}, ` +
+        `длина ${clip.lengthSteps.toFixed(2)} шага · двойной клик — разрез, Delete — удалить`;
+    };
+    const wave = (): void => {
+      drawClipWave(canvas, buffer, offsetSteps, lengthSteps, sd);
+    };
+    layout();
+    wave();
+
+    const sliceAtPoint = (clientX: number, altKey: boolean): void => {
+      const lane = element.parentElement;
+      if (!lane) return;
+      const rect = lane.getBoundingClientRect();
+      const at = (clientX - rect.left) / STEP_W;
+      const snapped = altKey ? Math.max(0, Math.round(at * 100) / 100) : Math.round(at);
+      const rightId = store.sliceAudioClip(track.id, clip.id, snapped);
+      selectedClip = rightId
+        ? { trackId: track.id, clipId: rightId }
+        : { trackId: track.id, clipId: clip.id };
+      store.select(track.id);
+    };
+
+    const startMove = (event: PointerEvent): void => {
+      const startX = event.clientX;
+      const initialStart = leftStep;
+      let moved = false;
+      let nextStart = initialStart;
+
+      const onMove = (moveEvent: PointerEvent): void => {
+        const raw = initialStart + (moveEvent.clientX - startX) / STEP_W;
+        nextStart = moveEvent.altKey
+          ? Math.max(0, Math.round(raw * 100) / 100)
+          : Math.max(0, Math.round(raw));
+        moved = moved || Math.abs(nextStart - initialStart) > 1e-6;
+        leftStep = nextStart;
+        layout();
+      };
+      const onUp = (): void => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        if (moved) store.moveAudioClip(track.id, clip.id, nextStart);
+        store.select(track.id);
+      };
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+    };
+
+    const startTrim = (side: "left" | "right", event: PointerEvent): void => {
+      const startX = event.clientX;
+      const initStart = leftStep;
+      const initOffset = offsetSteps;
+      const initLength = lengthSteps;
+      let changed = false;
+      let next = { startStep: initStart, offsetSteps: initOffset, lengthSteps: initLength };
+
+      const onMove = (moveEvent: PointerEvent): void => {
+        const rawDelta = (moveEvent.clientX - startX) / STEP_W;
+        const delta = moveEvent.altKey ? rawDelta : Math.round(rawDelta);
+        if (side === "left") {
+          const minDelta = -initOffset;
+          const maxDelta = initLength - 0.05;
+          const d = Math.max(minDelta, Math.min(maxDelta, delta));
+          const startStep = Math.max(0, initStart + d);
+          const applied = startStep - initStart;
+          next = {
+            startStep,
+            offsetSteps: initOffset + applied,
+            lengthSteps: initLength - applied,
+          };
+        } else {
+          const maxLength = Number.isFinite(durationSteps)
+            ? Math.max(0.05, durationSteps - initOffset)
+            : Math.max(0.05, initLength + delta);
+          const newLength = Math.max(0.05, Math.min(maxLength, initLength + delta));
+          next = { startStep: initStart, offsetSteps: initOffset, lengthSteps: newLength };
+        }
+        changed =
+          Math.abs(next.startStep - initStart) > 1e-6 ||
+          Math.abs(next.offsetSteps - initOffset) > 1e-6 ||
+          Math.abs(next.lengthSteps - initLength) > 1e-6;
+        leftStep = next.startStep;
+        offsetSteps = next.offsetSteps;
+        lengthSteps = next.lengthSteps;
+        layout();
+        wave();
+      };
+      const onUp = (): void => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        if (changed) store.trimAudioClip(track.id, clip.id, next);
+        store.select(track.id);
+      };
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+    };
+
+    const makeHandle = (side: "left" | "right"): HTMLElement => {
+      const handle = document.createElement("div");
+      handle.className = `clip-handle ${side}`;
+      handle.title = side === "left" ? "Обрезать начало клипа" : "Обрезать конец клипа";
+      handle.addEventListener("pointerdown", (event) => {
+        if (event.button !== 0) return;
+        event.stopPropagation();
+        event.preventDefault();
+        selectedClip = { trackId: track.id, clipId: clip.id };
+        startTrim(side, event);
+      });
+      handle.addEventListener("dblclick", (event) => event.stopPropagation());
+      return handle;
+    };
+
+    element.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0) return;
+      event.stopPropagation();
+      if (sliceMode) {
+        selectedClip = { trackId: track.id, clipId: clip.id };
+        sliceAtPoint(event.clientX, event.altKey);
+        return;
+      }
+      selectedClip = { trackId: track.id, clipId: clip.id };
+      startMove(event);
+    });
+
+    element.addEventListener("dblclick", (event) => {
+      if (sliceMode) return;
+      event.stopPropagation();
+      selectedClip = { trackId: track.id, clipId: clip.id };
+      sliceAtPoint(event.clientX, event.altKey);
+    });
+
+    element.append(makeHandle("left"), makeHandle("right"));
+    return element;
+  }
+
   let currentStep = -1;
 
   function positionPlayhead(step: number): void {
@@ -377,6 +645,27 @@ export function createArranger(engine: AudioEngine): Arranger {
     playhead.style.left = `${HEAD + 2 + step * (CW + 2)}px`;
   }
 
+  window.addEventListener("keydown", (event) => {
+    if (!selectedClip) return;
+    if (event.key !== "Delete" && event.key !== "Backspace") return;
+    const target = event.target as HTMLElement | null;
+    if (
+      target &&
+      (target.tagName === "INPUT" || target.tagName === "SELECT" || target.tagName === "TEXTAREA")
+    ) {
+      return;
+    }
+    const track = store.trackById(selectedClip.trackId);
+    if (!track || track.kind !== "audio") {
+      selectedClip = null;
+      return;
+    }
+    event.preventDefault();
+    const { trackId, clipId } = selectedClip;
+    selectedClip = null;
+    store.removeAudioClip(trackId, clipId);
+  });
+
   return {
     element: root,
     render,
@@ -384,7 +673,110 @@ export function createArranger(engine: AudioEngine): Arranger {
       currentStep = step;
       positionPlayhead(step);
     },
+    stepFromPoint(clientX, clientY) {
+      const scrollRect = scroll.getBoundingClientRect();
+      if (clientX < scrollRect.left || clientX > scrollRect.right) return null;
+      if (clientY < scrollRect.top || clientY > scrollRect.bottom) return null;
+      const gridLeft = scrollRect.left - scroll.scrollLeft + HEAD + 2;
+      if (clientX < gridLeft) return null;
+      const step = Math.floor((clientX - gridLeft) / (CW + 2));
+      return Math.max(0, Math.min(store.length - 1, step));
+    },
   };
+}
+
+interface ClipLayout {
+  /** Слой (0 — верхний) для каждого клипа дорожки. */
+  layers: Map<string, number>;
+  /** Число занятых слоёв. */
+  count: number;
+}
+
+/**
+ * Раскладывает клипы аудиодорожки по слоям: перекрывающиеся клипы не прячут
+ * друг друга, а показываются отдельными тейками. Новые дубли — всегда выше старых.
+ */
+function computeClipLayers(clips: AudioClip[]): ClipLayout {
+  const layers = new Map<string, number>();
+  const layerIntervals: { start: number; end: number }[][] = [];
+  for (let index = clips.length - 1; index >= 0; index--) {
+    const clip = clips[index]!;
+    const start = clip.startStep;
+    const end = start + clip.lengthSteps;
+    let layer = 0;
+    while (true) {
+      const intervals = layerIntervals[layer];
+      if (!intervals) {
+        layerIntervals[layer] = [];
+      } else {
+        const overlaps = intervals.some(
+          (item) => item.start < end - 1e-6 && item.end > start + 1e-6
+        );
+        if (overlaps) {
+          layer += 1;
+          continue;
+        }
+      }
+      layerIntervals[layer]!.push({ start, end });
+      layers.set(clip.id, layer);
+      break;
+    }
+  }
+  return { layers, count: Math.max(1, layerIntervals.length) };
+}
+
+/** Рисует волну сэмпла клипа в видимом диапазоне [offsetSteps, offsetSteps + lengthSteps]. */
+function drawClipWave(
+  canvas: HTMLCanvasElement,
+  buffer: AudioBuffer | null,
+  offsetSteps: number,
+  lengthSteps: number,
+  sd: number
+): void {
+  const width = Math.max(18, Math.round(lengthSteps * STEP_W));
+  const height = CLIP_H;
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  ctx.clearRect(0, 0, width, height);
+  if (!buffer) return;
+
+  const data = buffer.getChannelData(0);
+  const startSample = Math.max(0, Math.floor(offsetSteps * sd * buffer.sampleRate));
+  const endSample = Math.min(
+    data.length,
+    Math.ceil((offsetSteps + lengthSteps) * sd * buffer.sampleRate)
+  );
+  if (endSample <= startSample) return;
+  const span = endSample - startSample;
+
+  const mins = new Float32Array(width);
+  const maxs = new Float32Array(width);
+  let peak = 0;
+  for (let x = 0; x < width; x++) {
+    const a = startSample + Math.floor((x / width) * span);
+    const b = Math.max(a + 1, startSample + Math.floor(((x + 1) / width) * span));
+    let min = 0;
+    let max = 0;
+    for (let i = a; i < b && i < endSample; i++) {
+      const value = data[i] as number;
+      if (value < min) min = value;
+      if (value > max) max = value;
+    }
+    mins[x] = min;
+    maxs[x] = max;
+    peak = Math.max(peak, Math.abs(min), Math.abs(max));
+  }
+
+  const scale = peak > 0.0001 ? Math.min(1 / peak, 6) : 1;
+  const mid = height / 2;
+  ctx.fillStyle = "rgba(255,255,255,0.55)";
+  for (let x = 0; x < width; x++) {
+    const top = mid - (maxs[x] as number) * mid * scale;
+    const bottom = mid - (mins[x] as number) * mid * scale;
+    ctx.fillRect(x, top, 1, Math.max(1, bottom - top));
+  }
 }
 
 function title(text: string): HTMLElement {

@@ -141,10 +141,40 @@ export const SamplerTrackSchema = TrackBaseSchema.extend({
   notes: z.array(NoteSchema).default([]),
 });
 
+export const BeatTrackSchema = TrackBaseSchema.extend({
+  kind: z.literal("beat"),
+  sampleId: z.string().default(""),
+  sampleName: z.string().default("Unknown"),
+  /** Зацикливать готовый бит на всю длительность воспроизведения. */
+  loop: z.boolean().default(true),
+  /** Шаг таймлайна, с которого начинается воспроизведение бита (0 — начало). */
+  startStep: z.number().int().min(0).max(4096).default(0),
+});
+
+/** Клип аудиодорожки (запись голоса или другого аудио) на таймлайне. */
+export const AudioClipSchema = z.object({
+  id: z.string().min(1),
+  sampleId: z.string().min(1),
+  sampleName: z.string().default("Аудио"),
+  /** Позиция начала клипа на таймлайне в шагах (может быть дробной). */
+  startStep: z.number().min(0).max(4096).default(0),
+  /** Смещение начала воспроизведения внутри сэмпла в шагах. */
+  offsetSteps: z.number().min(0).default(0),
+  /** Длительность звучащей части клипа в шагах. */
+  lengthSteps: z.number().min(0.01).max(4096).default(16),
+});
+
+export const AudioTrackSchema = TrackBaseSchema.extend({
+  kind: z.literal("audio"),
+  clips: z.array(AudioClipSchema).default([]),
+});
+
 export const TrackSchema = z.discriminatedUnion("kind", [
   DrumTrackSchema,
   InstrumentTrackSchema,
   SamplerTrackSchema,
+  BeatTrackSchema,
+  AudioTrackSchema,
 ]);
 
 // --- Схемы Паттернов и Сцен ---

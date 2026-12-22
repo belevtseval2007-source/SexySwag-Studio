@@ -1,5 +1,6 @@
 // Окно настроек приложения: размер буфера VST-стрима и связанная задержка.
 import {
+  RECORD_COUNT_IN_MAX_BARS,
   VST_BUFFER_MAX_BLOCKS,
   VST_BUFFER_MIN_BLOCKS,
   getSettings,
@@ -49,6 +50,33 @@ export function createSettingsPanel(): SettingsPanel {
   row.append(rowHead, slider, hint);
   body.append(row);
 
+  const countInRow = el("div", "settings-row");
+  const countInHead = el("div", "settings-row-head");
+  const countInLabel = el("span", "", "Предзапуск перед записью голоса");
+  const countInValue = el("b", "", "");
+  countInHead.append(countInLabel, countInValue);
+
+  const countInSelect = document.createElement("select");
+  for (let bars = 0; bars <= RECORD_COUNT_IN_MAX_BARS; bars++) {
+    const option = document.createElement("option");
+    option.value = String(bars);
+    option.textContent =
+      bars === 0
+        ? "Без предзапуска"
+        : `${bars} ${bars === 1 ? "такт" : "такта"} (${bars * 4} ${bars === 1 ? "доля" : "доли"})`;
+    countInSelect.append(option);
+  }
+  countInSelect.title = "Сколько тактов метроном отбивает до старта записи";
+
+  const countInHint = el(
+    "div",
+    "settings-hint",
+    "Метроном отбивает выбранное число тактов до старта записи и транспорта — как Countdown " +
+      "before recording в FL Studio. Записанный клип автоматически подрезается по началу звука."
+  );
+  countInRow.append(countInHead, countInSelect, countInHint);
+  body.append(countInRow);
+
   const footer = el(
     "div",
     "vst-footer",
@@ -65,6 +93,10 @@ export function createSettingsPanel(): SettingsPanel {
     updateSettings({ vstBufferBlocks: Number(slider.value) });
     reflect();
   });
+  countInSelect.addEventListener("change", () => {
+    updateSettings({ recordCountInBars: Number(countInSelect.value) });
+    reflect();
+  });
 
   overlay.addEventListener("click", (event) => {
     if (event.target === overlay) close();
@@ -76,9 +108,13 @@ export function createSettingsPanel(): SettingsPanel {
   subscribeSettings(() => reflect());
 
   function reflect(): void {
-    const blocks = getSettings().vstBufferBlocks;
+    const settings = getSettings();
+    const blocks = settings.vstBufferBlocks;
     slider.value = String(blocks);
     valueLabel.textContent = formatBufferLabel(blocks);
+    const bars = settings.recordCountInBars;
+    countInSelect.value = String(bars);
+    countInValue.textContent = bars === 0 ? "выключен" : `${bars} ${bars === 1 ? "такт" : "такта"}`;
   }
 
   function open(): void {

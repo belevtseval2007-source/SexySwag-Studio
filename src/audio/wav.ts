@@ -2,10 +2,19 @@
 // Обычный проект рендерится одним OfflineAudioContext. Если на дорожках есть
 // VST3-вставки, дорожки с ними рендерятся отдельными стемами и прогоняются
 // через нативный хост в главном процессе, после чего стемы суммируются.
-import type { GroupBus, Pattern, Project, Track, VstSlot } from "../types";
-import { scheduleStep, stepDuration, isAudible } from "./schedule";
+import type { AudioTrack, BeatTrack, GroupBus, Pattern, Project, Track, VstSlot } from "../types";
+import {
+  audibleClipSegments,
+  scheduleStep,
+  stepDuration,
+  isAudible,
+  startAudioClipSegment,
+  startBeatTrack,
+} from "./schedule";
+import { getBuffer } from "./sampler";
 import { ReverbEffect, DelayEffect } from "./effects";
 import { processWithVst, renderVstInstrument } from "./vst";
+import { calculateRenderSeconds } from "../beat";
 import type { VstMidiEvent } from "../types";
 
 const SAMPLE_RATE = 44100;
@@ -23,8 +32,24 @@ export async function renderProjectToWav(
 
   const sd = stepDuration(project.bpm);
   const patternSeconds = pattern.length * sd;
+  const beatEnds = pattern.tracks
+    .filter(
+      (track): track is BeatTrack => track.kind === "beat" && isAudible(track, pattern.tracks)
+    )
+    .map((track) => {
+      const duration = getBuffer(track.sampleId)?.duration ?? 0;
+      return track.startStep * sd + duration;
+    });
+
+  // Аудиоклипы (вокал), выходящие за границу паттерна, тоже удлиняют рендер.
+  const clipEnds = pattern.tracks
+    .filter(
+      (track): track is AudioTrack => track.kind === "audio" && isAudible(track, pattern.tracks)
+    )
+    .flatMap((track) => track.clips.map((clip) => (clip.startStep + clip.lengthSteps) * sd));
+  beatEnds.push(...clipEnds);
   // Хвост в 2 секунды нужен, чтобы релиз последних нот и эффекты не обрезались.
-  const totalSeconds = patternSeconds * loops + 2;
+  const totalSeconds = calculateRenderSeconds(patternSeconds, loops, beatEnds) + 2;
   const frames = Math.ceil(SAMPLE_RATE * totalSeconds);
   const audible = pattern.tracks.filter((track) => isAudible(track, pattern.tracks));
   const vstTracks = audible.filter((track) => track.vst?.enabled);
@@ -263,12 +288,15 @@ async function renderWithLimiter(
 
 /** true, если дорожка несёт VST3-инструмент (VSTi). */
 function isVstInstrumentTrack(track: Track): boolean {
+  if (track.kind !== "instrument" && track.kind !== "sampler") return false;
   return track.vst?.kind === "instrument";
 }
 
 /** true, если дорожка несёт VST3-эффект. */
 function isVstEffectTrack(track: Track): boolean {
-  return !!track.vst?.enabled && track.vst.kind !== "instrument";
+  if (!track.vst?.enabled) return false;
+  if (track.kind === "drum" || track.kind === "beat" || track.kind === "audio") return true;
+  return track.vst.kind !== "instrument";
 }
 
 /**
@@ -389,11 +417,59 @@ function scheduleTracks(
   const sd = stepDuration(project.bpm);
   const trackPattern: Pattern = { ...pattern, tracks };
 
+  const baseSteps = loops * pattern.length;
   for (let loop = 0; loop < loops; loop++) {
     for (let step = 0; step < pattern.length; step++) {
-      const time = 0.05 + (loop * pattern.length + step) * sd;
-      scheduleStep(ctx, dest, project, trackPattern, step, time, false, reverbBus, delayBus);
+      const timelineStep = loop * pattern.length + step;
+      const time = 0.05 + timelineStep * sd;
+      scheduleStep(
+        ctx,
+        dest,
+        project,
+        trackPattern,
+        step,
+        time,
+        false,
+        reverbBus,
+        delayBus,
+        undefined,
+        timelineStep
+      );
     }
+  }
+
+  // Аудиоклипы, начинающиеся за пределами отрендеренных повторов, всё равно
+  // звучат: рендер удлинён под их конец (см. clipEnds в renderProjectToWav).
+  for (const track of tracks) {
+    if (track.kind !== "audio") continue;
+    for (let index = 0; index < track.clips.length; index++) {
+      const clip = track.clips[index]!;
+      for (const segment of audibleClipSegments(track.clips, index)) {
+        if (Math.floor(segment.start + 1e-6) < baseSteps) continue;
+        const localStep = Math.floor(segment.start) % pattern.length;
+        startAudioClipSegment(
+          ctx,
+          dest,
+          track,
+          clip,
+          segment,
+          localStep,
+          sd,
+          0.05 + segment.start * sd,
+          reverbBus,
+          delayBus
+        );
+      }
+    }
+  }
+
+  // Готовый бит стартует с позиции startStep (и зацикливается при loop).
+  for (const track of tracks) {
+    if (track.kind !== "beat") continue;
+    const buffer = getBuffer(track.sampleId);
+    if (!buffer) continue;
+    const startTime = 0.05 + track.startStep * sd;
+    startBeatTrack(ctx, dest, buffer, track, startTime, reverbBus, delayBus);
   }
 }
 

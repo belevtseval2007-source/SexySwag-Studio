@@ -38,6 +38,15 @@ export async function loadSample(
   }
 }
 
+/**
+ * Сохраняет уже декодированный буфер (например, свежую запись с микрофона)
+ * в кеш вместе с его Base64-строкой, без повторного декодирования.
+ */
+export function registerSample(sampleId: string, buffer: AudioBuffer, base64: string): void {
+  bufferCache.set(sampleId, buffer);
+  base64Cache.set(sampleId, base64);
+}
+
 /** Возвращает декодированный буфер по ID, если он загружен. */
 export function getBuffer(sampleId: string): AudioBuffer | null {
   return bufferCache.get(sampleId) || null;

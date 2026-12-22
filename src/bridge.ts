@@ -28,7 +28,15 @@ export interface MidiImportResult {
 }
 
 export type MenuCommand =
-  "new" | "open" | "save" | "saveAs" | "export" | "togglePlay" | "exportMidi" | "importMidi";
+  | "new"
+  | "open"
+  | "save"
+  | "saveAs"
+  | "export"
+  | "togglePlay"
+  | "exportMidi"
+  | "importMidi"
+  | "addBeat";
 
 export interface VstScanResult {
   ok: boolean;
@@ -203,6 +211,7 @@ export interface StudioBridge {
   openProject(): Promise<OpenResult>;
   exportWav(bytes: Uint8Array, suggestedName?: string): Promise<SaveResult>;
   openSample(): Promise<SampleResult>;
+  openBeat(): Promise<SampleResult>;
   exportMidi(bytes: Uint8Array, suggestedName?: string): Promise<SaveResult>;
   importMidi(): Promise<MidiImportResult>;
   onMenu(callback: (command: MenuCommand) => void): void;

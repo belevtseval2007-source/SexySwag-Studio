@@ -9,8 +9,13 @@ import {
   makeDrumTrack,
   makeInstrumentTrack,
   makeSamplerTrack,
+  makeBeatTrack,
+  makeAudioTrack,
   makeId,
   type AutomationParam,
+  type AudioClip,
+  type AudioTrack,
+  type BeatTrack,
   type DrumTrack,
   type DrumVoice,
   type InstrumentTrack,
@@ -40,6 +45,14 @@ export function isInstrument(track: Track | null | undefined): track is Instrume
 
 export function isSampler(track: Track | null | undefined): track is SamplerTrack {
   return !!track && track.kind === "sampler";
+}
+
+export function isBeat(track: Track | null | undefined): track is BeatTrack {
+  return !!track && track.kind === "beat";
+}
+
+export function isAudio(track: Track | null | undefined): track is AudioTrack {
+  return !!track && track.kind === "audio";
 }
 
 export class Store {
@@ -159,7 +172,7 @@ export class Store {
         const steps = new Array<boolean>(length).fill(false);
         for (let i = 0; i < Math.min(old, length); i++) steps[i] = track.steps[i] ?? false;
         track.steps = steps;
-      } else {
+      } else if (track.kind === "instrument" || track.kind === "sampler") {
         track.notes = track.notes.filter((note) => note.step < length);
       }
     }
@@ -208,6 +221,162 @@ export class Store {
     const track = makeSamplerTrack(name, color, sampleId, name);
     this.tracks.push(track);
     this.selectedTrackId = track.id;
+    this.changed();
+  }
+
+  /** Добавляет дорожку готового бита и возвращает её ID. */
+  addBeatTrack(
+    name: string,
+    sampleId: string,
+    sampleName = name,
+    loop = true,
+    startStep = 0
+  ): string {
+    this.snapshot();
+    const color = TRACK_COLORS[this.tracks.length % TRACK_COLORS.length] as string;
+    const track = makeBeatTrack(name, color, sampleId, sampleName, loop, startStep);
+    this.tracks.push(track);
+    this.selectedTrackId = track.id;
+    this.changed();
+    return track.id;
+  }
+
+  /** Создаёт аудиодорожку для записи голоса и возвращает её ID. */
+  addAudioTrack(name?: string): string {
+    this.snapshot();
+    const color = TRACK_COLORS[this.tracks.length % TRACK_COLORS.length] as string;
+    const title = name?.trim() || `Вокал ${this.countAudio() + 1}`;
+    const track = makeAudioTrack(title, color);
+    this.tracks.push(track);
+    this.selectedTrackId = track.id;
+    this.changed();
+    return track.id;
+  }
+
+  private countAudio(): number {
+    return this.tracks.filter((track) => track.kind === "audio").length;
+  }
+
+  /** Добавляет клип на аудиодорожку и возвращает его ID. */
+  addAudioClip(trackId: string, clip: AudioClip): string | null {
+    const track = this.trackById(trackId);
+    if (!track || track.kind !== "audio") return null;
+    this.snapshot();
+    const next: AudioClip = {
+      ...clip,
+      id: clip.id || makeId(),
+      startStep: Math.max(0, clip.startStep),
+      offsetSteps: Math.max(0, clip.offsetSteps),
+      lengthSteps: Math.max(0.01, clip.lengthSteps),
+    };
+    track.clips.push(next);
+    this.changed();
+    return next.id;
+  }
+
+  /** Перемещает клип аудиодорожки по таймлайну (в шагах). */
+  moveAudioClip(trackId: string, clipId: string, startStep: number): void {
+    const track = this.trackById(trackId);
+    if (!track || track.kind !== "audio") return;
+    const clip = track.clips.find((item) => item.id === clipId);
+    if (!clip) return;
+    const next = Math.min(4096, Math.max(0, startStep));
+    if (Math.abs(clip.startStep - next) < 1e-6) return;
+    this.snapshot();
+    clip.startStep = next;
+    this.changed();
+  }
+
+  /** Меняет границы клипа (обрезка слева/справа). */
+  trimAudioClip(
+    trackId: string,
+    clipId: string,
+    patch: Partial<Pick<AudioClip, "startStep" | "offsetSteps" | "lengthSteps">>
+  ): void {
+    const track = this.trackById(trackId);
+    if (!track || track.kind !== "audio") return;
+    const clip = track.clips.find((item) => item.id === clipId);
+    if (!clip) return;
+
+    const nextStart = Math.max(0, patch.startStep ?? clip.startStep);
+    const nextOffset = Math.max(0, patch.offsetSteps ?? clip.offsetSteps);
+    const nextLength = Math.max(0.01, patch.lengthSteps ?? clip.lengthSteps);
+    if (
+      Math.abs(nextStart - clip.startStep) < 1e-6 &&
+      Math.abs(nextOffset - clip.offsetSteps) < 1e-6 &&
+      Math.abs(nextLength - clip.lengthSteps) < 1e-6
+    ) {
+      return;
+    }
+    this.snapshot();
+    clip.startStep = nextStart;
+    clip.offsetSteps = nextOffset;
+    clip.lengthSteps = nextLength;
+    this.changed();
+  }
+
+  /**
+   * Режет клип в позиции atStep (шаг таймлайна): левая часть остаётся
+   * исходным клипом, правая становится новым клипом с тем же сэмплом.
+   * Возвращает ID нового клипа или null, если резать нечего.
+   */
+  sliceAudioClip(trackId: string, clipId: string, atStep: number): string | null {
+    const track = this.trackById(trackId);
+    if (!track || track.kind !== "audio") return null;
+    const clip = track.clips.find((item) => item.id === clipId);
+    if (!clip) return null;
+    const local = atStep - clip.startStep;
+    if (local <= 0.02 || local >= clip.lengthSteps - 0.02) return null;
+
+    this.snapshot();
+    const right: AudioClip = {
+      ...clip,
+      id: makeId(),
+      startStep: clip.startStep + local,
+      offsetSteps: clip.offsetSteps + local,
+      lengthSteps: clip.lengthSteps - local,
+    };
+    clip.lengthSteps = local;
+    track.clips.push(right);
+    this.changed();
+    return right.id;
+  }
+
+  removeAudioClip(trackId: string, clipId: string): void {
+    const track = this.trackById(trackId);
+    if (!track || track.kind !== "audio") return;
+    const index = track.clips.findIndex((item) => item.id === clipId);
+    if (index === -1) return;
+    this.snapshot();
+    track.clips.splice(index, 1);
+    this.changed();
+  }
+
+  clearAudioClips(trackId: string): void {
+    const track = this.trackById(trackId);
+    if (!track || track.kind !== "audio" || track.clips.length === 0) return;
+    this.snapshot();
+    track.clips = [];
+    this.changed();
+  }
+
+  /** Включает или выключает зацикливание готового бита. */
+  setBeatLoop(id: string, loop: boolean): void {
+    const track = this.trackById(id);
+    if (!track || track.kind !== "beat" || track.loop === loop) return;
+    this.snapshot();
+    track.loop = loop;
+    this.changed();
+  }
+
+  /** Меняет позицию готового бита на таймлайне (в шагах от начала). */
+  setBeatStartStep(id: string, startStep: number): void {
+    const track = this.trackById(id);
+    if (!track || track.kind !== "beat") return;
+    const next = Math.min(4096, Math.max(0, Math.round(startStep)));
+    if (track.startStep === next) return;
+    this.snapshot();
+    track.startStep = next;
     this.changed();
   }
 
@@ -329,6 +498,17 @@ export class Store {
         track.sampleName = preset.sampleName;
       } else {
         warning = "Сэмпл пресета не загружен в текущий проект — сэмпл не изменён";
+      }
+    } else if (track.kind === "beat" && preset.kind === "beat") {
+      if (!preset.sampleId) {
+        warning = "В пресете нет бита — бит не изменён";
+      } else if (hasSample(preset.sampleId)) {
+        track.sampleId = preset.sampleId;
+        track.sampleName = preset.sampleName;
+        track.loop = preset.loop;
+        track.startStep = preset.startStep;
+      } else {
+        warning = "Бит пресета не загружен в текущий проект — бит не изменён";
       }
     }
 
@@ -599,7 +779,7 @@ export class Store {
 
   addNote(id: string, note: Note): void {
     const track = this.trackById(id);
-    if (!track || track.kind === "drum") return;
+    if (!track || (track.kind !== "instrument" && track.kind !== "sampler")) return;
     this.snapshot();
     track.notes.push(note);
     this.changed();
@@ -607,7 +787,8 @@ export class Store {
 
   updateNote(id: string, index: number, patch: Partial<Note>): void {
     const track = this.trackById(id);
-    if (!track || track.kind === "drum" || !track.notes[index]) return;
+    if (!track || (track.kind !== "instrument" && track.kind !== "sampler")) return;
+    if (!track.notes[index]) return;
     this.snapshot();
     Object.assign(track.notes[index], patch);
     this.changed();
@@ -615,7 +796,7 @@ export class Store {
 
   removeNote(id: string, index: number): void {
     const track = this.trackById(id);
-    if (!track || track.kind === "drum") return;
+    if (!track || (track.kind !== "instrument" && track.kind !== "sampler")) return;
     this.snapshot();
     track.notes.splice(index, 1);
     this.changed();
@@ -623,7 +804,7 @@ export class Store {
 
   clearNotes(id: string): void {
     const track = this.trackById(id);
-    if (track && track.kind !== "drum") {
+    if (track && (track.kind === "instrument" || track.kind === "sampler")) {
       this.snapshot();
       track.notes = [];
       this.changed();
@@ -644,9 +825,15 @@ export class Store {
     const samplesData: Record<string, string> = {};
     for (const pattern of this.project.patterns) {
       for (const track of pattern.tracks) {
-        if (track.kind === "sampler" && track.sampleId) {
+        if ((track.kind === "sampler" || track.kind === "beat") && track.sampleId) {
           const b64 = getSampleBase64(track.sampleId);
           if (b64) samplesData[track.sampleId] = b64;
+        }
+        if (track.kind === "audio") {
+          for (const clip of track.clips) {
+            const b64 = getSampleBase64(clip.sampleId);
+            if (b64) samplesData[clip.sampleId] = b64;
+          }
         }
       }
     }

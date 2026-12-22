@@ -2,7 +2,7 @@
 // Здесь описаны функции, которые обновляют структуру проекта с одной версии на другую.
 
 /** Текущая актуальная версия проекта. */
-export const CURRENT_SCHEMA_VERSION = 7;
+export const CURRENT_SCHEMA_VERSION = 10;
 
 type RawRecord = Record<string, unknown>;
 
@@ -144,6 +144,60 @@ function migrateFrom6To7(oldProject: RawRecord): RawRecord {
 }
 
 /**
+ * Миграция с версии 7 на версию 8: появляется тип дорожки `beat` —
+ * готовый бит (аудиофайл), который играет с начала воспроизведения.
+ * Старые дорожки не меняются, достаточно поднять версию схемы.
+ */
+function migrateFrom7To8(oldProject: RawRecord): RawRecord {
+  const project = { ...oldProject };
+  project.schemaVersion = 8;
+  return project;
+}
+
+/**
+ * Миграция с версии 8 на версию 9: у дорожки готового бита появляется
+ * позиция на таймлайне `startStep` (0 — начало воспроизведения).
+ */
+function migrateFrom8To9(oldProject: RawRecord): RawRecord {
+  const project = { ...oldProject };
+
+  if (Array.isArray(project.patterns)) {
+    project.patterns = project.patterns.map((pattern: unknown) => {
+      if (!pattern || typeof pattern !== "object") return pattern;
+      const record = pattern as RawRecord;
+      if (!Array.isArray(record.tracks)) return pattern;
+      return {
+        ...record,
+        tracks: record.tracks.map((track: unknown) => {
+          if (!track || typeof track !== "object") return track;
+          const trackRecord = track as RawRecord;
+          if (trackRecord.kind !== "beat") return track;
+          const startStep =
+            typeof trackRecord.startStep === "number" && Number.isFinite(trackRecord.startStep)
+              ? Math.max(0, Math.floor(trackRecord.startStep))
+              : 0;
+          return { ...trackRecord, startStep };
+        }),
+      };
+    });
+  }
+
+  project.schemaVersion = 9;
+  return project;
+}
+
+/**
+ * Миграция с версии 9 на версию 10: появляется тип дорожки `audio` —
+ * аудиодорожка с клипами (запись голоса, нарезка и перемещение).
+ * Старые дорожки не меняются, достаточно поднять версию схемы.
+ */
+function migrateFrom9To10(oldProject: RawRecord): RawRecord {
+  const project = { ...oldProject };
+  project.schemaVersion = 10;
+  return project;
+}
+
+/**
  * Главная функция миграции.
  * Принимает любой объект (из JSON) и возвращает объект актуальной версии.
  */
@@ -176,6 +230,18 @@ export function migrateProject(raw: unknown): unknown {
   }
   if (version === 6) {
     project = migrateFrom6To7(project);
+    version = 7;
+  }
+  if (version === 7) {
+    project = migrateFrom7To8(project);
+    version = 8;
+  }
+  if (version === 8) {
+    project = migrateFrom8To9(project);
+    version = 9;
+  }
+  if (version === 9) {
+    project = migrateFrom9To10(project);
   }
 
   return project;

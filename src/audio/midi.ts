@@ -52,7 +52,7 @@ export function exportProjectToMidi(project: Project): Uint8Array {
           });
         }
       }
-    } else {
+    } else if (track.kind === "instrument" || track.kind === "sampler") {
       // Синтезаторы и Сэмплеры
       const midiTrack = midi.addTrack();
       midiTrack.name = track.name;

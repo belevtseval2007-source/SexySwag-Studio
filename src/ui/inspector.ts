@@ -1,6 +1,7 @@
 // Инспектор: параметры звука выбранной дорожки.
 import { store } from "../state";
 import type { AudioEngine } from "../audio/engine";
+import { getBuffer } from "../audio/sampler";
 import {
   deletePreset,
   exportPresetsJson,
@@ -48,6 +49,18 @@ export function createInspector(engine: AudioEngine, options: InspectorOptions =
       renderSynthParams(track.id, track.params);
     } else if (track.kind === "sampler") {
       root.append(note(`Сэмплер: ${track.sampleName}`));
+    } else if (track.kind === "beat") {
+      renderBeatInfo(track.id, track.sampleId, track.sampleName, track.loop, track.startStep);
+    } else if (track.kind === "audio") {
+      root.append(note(`Аудиодорожка: клипов ${track.clips.length}`));
+      root.append(
+        note(
+          "Запись голоса: нажмите «● Запись» на верхней панели (запись взведётся), затем " +
+            "Пробел — начнётся предзапуск и запись; Пробел в любой момент останавливает запись. " +
+            "Клипы двигаются и режутся в арранжере: тяните клип мышью, тяните за края для обрезки, " +
+            "двойной клик или инструмент «✂ Нож» — разрез, Delete — удалить клип."
+        )
+      );
     } else {
       root.append(note("Барабанная дорожка: звук задаётся голосом ударной установки."));
     }
@@ -56,10 +69,46 @@ export function createInspector(engine: AudioEngine, options: InspectorOptions =
     renderEffects(track.id, track.effects);
 
     // --- Пользовательские пресеты ---
-    renderCustomPresets(track);
+    if (track.kind !== "audio") renderCustomPresets(track);
 
     // --- VST3 ---
     renderVst(track);
+  }
+
+  function renderBeatInfo(
+    id: string,
+    sampleId: string,
+    sampleName: string,
+    loop: boolean,
+    startStep: number
+  ): void {
+    const buffer = getBuffer(sampleId);
+    const duration = buffer ? ` (${buffer.duration.toFixed(1)} с)` : "";
+    root.append(note(`Готовый бит: ${sampleName}${duration}`));
+    root.append(note(`Старт на таймлайне: шаг ${startStep + 1}`));
+
+    const loopLabel = document.createElement("label");
+    loopLabel.style.cursor = "pointer";
+    loopLabel.style.display = "flex";
+    loopLabel.style.alignItems = "center";
+    loopLabel.style.gap = "6px";
+    loopLabel.style.margin = "4px 0 8px";
+
+    const loopCheck = document.createElement("input");
+    loopCheck.type = "checkbox";
+    loopCheck.checked = loop;
+    loopCheck.addEventListener("change", () => store.setBeatLoop(id, loopCheck.checked));
+
+    const loopText = document.createElement("span");
+    loopText.textContent = "Зацикливать бит";
+    loopLabel.append(loopCheck, loopText);
+    root.append(loopLabel);
+
+    root.append(
+      note(
+        "Бит стартует с указанного шага и звучит целиком (с повтором при цикле). Темп проекта должен совпадать с темпом бита."
+      )
+    );
   }
 
   function renderCustomPresets(track: Track): void {

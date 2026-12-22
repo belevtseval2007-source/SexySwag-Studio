@@ -426,7 +426,7 @@ export function createVstPanel(): VstPanel {
           actions.append(assignEffect);
 
           // Инструменты логично ставить на дорожки с нотами (не ударные).
-          if (track.kind !== "drum") {
+          if (track.kind !== "drum" && track.kind !== "beat" && track.kind !== "audio") {
             const assignInst = el(
               "button",
               "",

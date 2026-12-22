@@ -8,6 +8,9 @@ import {
   DrumTrackSchema,
   InstrumentTrackSchema,
   SamplerTrackSchema,
+  BeatTrackSchema,
+  AudioClipSchema,
+  AudioTrackSchema,
   TrackSchema,
   PatternSchema,
   SceneSchema,
@@ -26,6 +29,9 @@ export type VstSlot = z.infer<typeof VstSlotSchema>;
 export type DrumTrack = z.infer<typeof DrumTrackSchema>;
 export type InstrumentTrack = z.infer<typeof InstrumentTrackSchema>;
 export type SamplerTrack = z.infer<typeof SamplerTrackSchema>;
+export type BeatTrack = z.infer<typeof BeatTrackSchema>;
+export type AudioClip = z.infer<typeof AudioClipSchema>;
+export type AudioTrack = z.infer<typeof AudioTrackSchema>;
 export type Track = z.infer<typeof TrackSchema>;
 
 export type Pattern = z.infer<typeof PatternSchema>;
@@ -235,6 +241,52 @@ export function makeSamplerTrack(
     sampleName,
     notes: [],
     volume: 0.8,
+    pan: 0,
+    mute: false,
+    solo: false,
+    color,
+    automation: {},
+    effects: JSON.parse(JSON.stringify(DEFAULT_EFFECTS)),
+    groupId: null,
+    vst: null,
+  };
+}
+
+export function makeBeatTrack(
+  name: string,
+  color: string,
+  sampleId: string,
+  sampleName: string,
+  loop = true,
+  startStep = 0
+): BeatTrack {
+  return {
+    id: makeId(),
+    kind: "beat",
+    name,
+    sampleId,
+    sampleName,
+    loop,
+    startStep: Math.max(0, Math.round(startStep)),
+    volume: 0.8,
+    pan: 0,
+    mute: false,
+    solo: false,
+    color,
+    automation: {},
+    effects: JSON.parse(JSON.stringify(DEFAULT_EFFECTS)),
+    groupId: null,
+    vst: null,
+  };
+}
+
+export function makeAudioTrack(name: string, color: string): AudioTrack {
+  return {
+    id: makeId(),
+    kind: "audio",
+    name,
+    clips: [],
+    volume: 0.85,
     pan: 0,
     mute: false,
     solo: false,

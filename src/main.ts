@@ -1,13 +1,18 @@
 // Точка входа renderer-процесса: собирает интерфейс, вешает горячие клавиши и файловые операции.
 import "./styles.css";
-import { AudioEngine, getProjectAudioContext } from "./audio/engine";
+import { AudioEngine, getProjectAudioContext, type CountInHandle } from "./audio/engine";
 import { ensureVstStreamWorklet } from "./audio/vst-stream";
 import { renderProjectToWav } from "./audio/wav";
 import { bridge, type MenuCommand } from "./bridge";
 import { emptyProject, store } from "./state";
 import { parseProject } from "./schemas";
 import { unpackProjectFromZip } from "./zip";
-import { loadSample } from "./audio/sampler";
+import { loadSample, registerSample } from "./audio/sampler";
+import { VoiceRecorder, detectSoundOnset } from "./audio/recorder";
+import { overlapsExistingClip } from "./audio/clips";
+import { stepDuration } from "./audio/schedule";
+import { arrayBufferToBase64, beatTitleFromFileName, isBeatFileName } from "./beat";
+import { makeId } from "./types";
 import { createArranger } from "./ui/arranger";
 import { createInspector } from "./ui/inspector";
 import { createMixer } from "./ui/mixer";
@@ -15,7 +20,7 @@ import { createPianoRoll } from "./ui/pianoroll";
 import { createTopbar } from "./ui/topbar";
 import { createVstPanel } from "./ui/vst-panel";
 import { createSettingsPanel } from "./ui/settings-panel";
-import { subscribeSettings } from "./settings";
+import { getSettings, subscribeSettings } from "./settings";
 import { history } from "./history";
 import { exportProjectToMidi, importMidiToProject } from "./audio/midi";
 import { collectVstSlots } from "./audio/vst";
@@ -40,6 +45,17 @@ const busy = document.createElement("div");
 busy.className = "busy";
 busy.textContent = "Рендер аудио…";
 
+const dropHint = document.createElement("div");
+dropHint.className = "drop-hint";
+const dropHintBox = document.createElement("div");
+dropHintBox.className = "drop-hint-box";
+const dropHintTitle = document.createElement("b");
+dropHintTitle.textContent = "Отпустите готовый бит";
+const dropHintText = document.createElement("span");
+dropHintText.textContent = "WAV, MP3 или OGG — добавится дорожка бита в проект";
+dropHintBox.append(dropHintTitle, dropHintText);
+dropHint.append(dropHintBox);
+
 const vstPanel = createVstPanel();
 const settingsPanel = createSettingsPanel();
 
@@ -50,9 +66,10 @@ const topbar = createTopbar(engine, {
   onExport: () => void exportWav(),
   onExportMidi: () => void exportMidi(),
   onImportMidi: () => void importMidi(),
+  onRecord: () => toggleRecording(),
 });
 
-const arranger = createArranger(engine);
+const arranger = createArranger(engine, { onAddBeat: () => void addBeat() });
 const pianoRoll = createPianoRoll(engine);
 const inspector = createInspector(engine, { onOpenVst: () => vstPanel.open() });
 const mixer = createMixer(engine, {
@@ -215,7 +232,7 @@ window.addEventListener("keydown", (e) => {
 });
 
 updateLayout();
-document.body.append(toast, busy);
+document.body.append(toast, busy, dropHint);
 
 // Синхронизация realtime VST-потоков: при изменении параметров/пресетов —
 // быстро (живое обновление), при прочих структурных изменениях — с дебаунсом.
@@ -251,6 +268,205 @@ engine.onStep = (step) => {
   topbar.setPosition(step < 0 ? -1 : Math.floor(step / 4), engine.playing);
 };
 
+// --- Запись голоса с микрофона ---
+
+let recorder: VoiceRecorder | null = null;
+let recordingTrackId: string | null = null;
+let recording = false;
+let armed = false;
+let preparing = false;
+let countIn = false;
+let countInHandle: CountInHandle | null = null;
+
+/** Взводит или снимает запись с взвода (кнопка / R), не запуская её. */
+function setArmed(value: boolean): void {
+  if (armed === value) return;
+  armed = value;
+  topbar.setArmed(armed);
+}
+
+engine.onStop = () => {
+  if (countIn) cancelCountIn();
+  else if (recording) stopRecording();
+};
+
+/** Отменяет предзапуск записи и отпускает микрофон. */
+function cancelCountIn(): void {
+  if (!countIn) return;
+  countIn = false;
+  const handle = countInHandle;
+  countInHandle = null;
+  handle?.cancel();
+  recording = false;
+  setArmed(false);
+  topbar.setCountIn(null);
+  topbar.setRecording(false);
+  const rec = recorder;
+  recorder = null;
+  recordingTrackId = null;
+  rec?.stop();
+  engine.stop();
+  notify("Запись отменена");
+}
+
+function describeMicrophoneError(error: unknown): string {
+  if (error instanceof DOMException) {
+    if (error.name === "NotAllowedError") return "доступ запрещён — разрешите микрофон";
+    if (error.name === "NotFoundError") return "микрофон не найден";
+    if (error.name === "NotReadableError") return "микрофон занят другим приложением";
+  }
+  return error instanceof Error ? error.message : String(error);
+}
+
+/** Кнопка записи и клавиша R: взвести/снять запись, не начиная её. */
+function toggleRecording(): void {
+  if (countIn) {
+    cancelCountIn();
+    return;
+  }
+  if (recording) {
+    stopRecording();
+    return;
+  }
+  setArmed(!armed);
+  notify(
+    armed ? "Запись взведена — нажмите Пробел, чтобы начать запись" : "Запись снята со взвода"
+  );
+}
+
+/** Пробел при взведённой записи: микрофон → предзапуск → запись на транспорте. */
+async function startRecordSession(): Promise<void> {
+  if (recording || countIn || preparing || !armed) return;
+  preparing = true;
+
+  engine.stop();
+  const ctx = getProjectAudioContext();
+  if (ctx.state === "suspended") await ctx.resume();
+
+  const rec = new VoiceRecorder();
+  try {
+    await rec.start(ctx);
+  } catch (error) {
+    preparing = false;
+    notify(`Не удалось подключиться к микрофону: ${describeMicrophoneError(error)}`);
+    return;
+  }
+  preparing = false;
+  if (!armed) {
+    rec.stop();
+    notify("Запись снята со взвода");
+    return;
+  }
+  recorder = rec;
+
+  // Дорожку создаём только после остановки записи, когда есть готовый клип —
+  // отмена предзапуска или пустая запись не должны оставлять пустых дорожек.
+  const selected = store.selectedTrack;
+  recordingTrackId = selected && selected.kind === "audio" ? selected.id : null;
+
+  recording = true;
+  topbar.setRecording(true);
+
+  const bars = getSettings().recordCountInBars;
+  if (bars > 0) {
+    countIn = true;
+    const handle = engine.startCountIn(store.project.bpm, bars * 4, (remaining) => {
+      if (countIn) topbar.setCountIn(remaining);
+    });
+    countInHandle = handle;
+    notify("Предзапуск — нажмите Пробел, чтобы отменить запись");
+    const completed = await handle.promise;
+    if (countInHandle === handle) countInHandle = null;
+    if (!completed || !countIn) return;
+    countIn = false;
+    topbar.setCountIn(null);
+  }
+
+  try {
+    if (!engine.playing) await engine.start();
+  } catch (error) {
+    notify(`Не удалось запустить воспроизведение: ${String(error)}`);
+    stopRecording();
+    return;
+  }
+  notify("Идёт запись голоса — Пробел останавливает запись");
+}
+
+function stopRecording(): void {
+  if (!recording) return;
+  recording = false;
+  setArmed(false);
+  topbar.setRecording(false);
+  engine.stop();
+
+  const rec = recorder;
+  recorder = null;
+  if (!rec) return;
+
+  const transportStart = engine.transportStartTime;
+  const captureStart = rec.startedAt;
+  const result = rec.stop();
+  if (!result || result.buffer.duration < 0.05) {
+    notify("Запись пустая — клип не добавлен");
+    return;
+  }
+
+  const sampleId = makeId();
+  registerSample(sampleId, result.buffer, result.base64);
+
+  const sd = stepDuration(store.project.bpm);
+  // Захват начинался до старта транспорта (предзапуск и открытие VST) —
+  // этот тихий кусок в начале сэмпла обрезаем смещением клипа.
+  const leadSeconds = Math.min(result.buffer.duration, Math.max(0, transportStart - captureStart));
+  // Автообрезка по началу звука: находим первую слышимую атаку и ставим клип
+  // на её позицию, сохраняя синхронизацию с сеткой паттерна.
+  const onset = detectSoundOnset(result.buffer);
+  const trimStart = Math.max(leadSeconds, onset ?? leadSeconds);
+  const safeTrim = Math.min(trimStart, Math.max(0, result.buffer.duration - 0.01));
+  const clipStartStep = Math.max(0, (safeTrim - leadSeconds) / sd);
+  const clipOffsetSteps = safeTrim / sd;
+  const clipLengthSteps = Math.max(0.01, (result.buffer.duration - safeTrim) / sd);
+
+  let trackId = recordingTrackId;
+  let track = trackId ? store.trackById(trackId) : undefined;
+  if (!trackId || !track || track.kind !== "audio") {
+    trackId = store.addAudioTrack();
+    track = store.trackById(trackId);
+  }
+  if (!track || track.kind !== "audio") return;
+
+  // Запись поверх существующего клипа не трогает старую дорожку:
+  // новый дубль получает отдельную аудиодорожку.
+  const overlapsExisting = overlapsExistingClip(track.clips, clipStartStep, clipLengthSteps);
+  if (overlapsExisting) {
+    const newTrackId = store.addAudioTrack();
+    const newTrack = store.trackById(newTrackId);
+    if (newTrack && newTrack.kind === "audio") {
+      trackId = newTrackId;
+      track = newTrack;
+    }
+  }
+
+  const clipName = `Запись ${track.clips.length + 1}`;
+  recordingTrackId = null;
+  store.addAudioClip(trackId, {
+    id: makeId(),
+    sampleId,
+    sampleName: clipName,
+    startStep: clipStartStep,
+    offsetSteps: clipOffsetSteps,
+    lengthSteps: clipLengthSteps,
+  });
+  notify(
+    `Запись «${clipName}» добавлена на ` +
+      (overlapsExisting
+        ? `новую дорожку «${track.name}» (дубль поверх существующего клипа, старая дорожка не изменена)`
+        : `дорожку «${track.name}»`) +
+      `: ${(clipLengthSteps * sd).toFixed(1)} с` +
+      (onset !== null ? ", подрезана по началу звука" : "")
+  );
+}
+
 // --- Файловые операции ---
 
 function newProject(): void {
@@ -278,10 +494,10 @@ async function openProject(): Promise<void> {
     notify("Файл пуст или повреждён");
     return;
   }
-  applyProjectArchive(result.data, result.filePath ?? "");
+  await applyProjectArchive(result.data, result.filePath ?? "");
 }
 
-function applyProjectArchive(buffer: ArrayBuffer, source: string): void {
+async function applyProjectArchive(buffer: ArrayBuffer, source: string): Promise<void> {
   // 1. Распаковываем ZIP в JSON
   const rawJson = unpackProjectFromZip(buffer);
   if (!rawJson) {
@@ -313,9 +529,11 @@ function applyProjectArchive(buffer: ArrayBuffer, source: string): void {
   // 3. Загрузка сэмплов из Base64
   if (project.samples) {
     const ctx = getProjectAudioContext();
-    for (const [id, b64] of Object.entries(project.samples)) {
-      void loadSample(ctx, id, b64 as string);
-    }
+    await Promise.all(
+      Object.entries(project.samples).map(([id, b64]) => loadSample(ctx, id, b64 as string))
+    );
+    // После декодирования перерисовываем волны аудиоклипов.
+    render();
   }
 
   history.clear();
@@ -416,6 +634,159 @@ async function importMidi(): Promise<void> {
   notify(`Импортировано дорожек: ${result.tracks.length}`);
 }
 
+interface BeatAddResult {
+  ok: boolean;
+  message: string;
+}
+
+async function addBeatFromBase64(
+  fileName: string,
+  base64: string,
+  startStep = 0
+): Promise<BeatAddResult> {
+  const sampleId = makeId();
+  const ctx = getProjectAudioContext();
+  const buffer = await loadSample(ctx, sampleId, base64);
+  if (!buffer) {
+    return {
+      ok: false,
+      message: `Не удалось декодировать аудиофайл «${fileName}» (нужен WAV, MP3 или OGG)`,
+    };
+  }
+
+  const title = beatTitleFromFileName(fileName);
+  store.addBeatTrack(title, sampleId, fileName, true, startStep);
+  return {
+    ok: true,
+    message:
+      `Готовый бит «${title}» добавлен` +
+      (startStep > 0 ? ` на шаг ${startStep + 1}` : "") +
+      `: ${buffer.duration.toFixed(1)} с`,
+  };
+}
+
+async function addBeat(): Promise<void> {
+  const api = bridge();
+  if (!api) {
+    notify("Добавление готового бита доступно только в Electron");
+    return;
+  }
+  const res = await api.openBeat();
+  if (res.canceled) return;
+  if (res.error || !res.data || !res.name) {
+    notify(`Не удалось открыть аудиофайл: ${res.error || "нет данных"}`);
+    return;
+  }
+
+  const result = await addBeatFromBase64(res.name, res.data);
+  notify(result.message);
+}
+
+async function addBeatFromFile(file: File, startStep = 0): Promise<BeatAddResult> {
+  if (!isBeatFileName(file.name)) {
+    return { ok: false, message: `Файл «${file.name}» не подходит: нужен WAV, MP3 или OGG` };
+  }
+  try {
+    const base64 = arrayBufferToBase64(await file.arrayBuffer());
+    return await addBeatFromBase64(file.name, base64, startStep);
+  } catch (error) {
+    return { ok: false, message: `Не удалось прочитать файл «${file.name}»: ${String(error)}` };
+  }
+}
+
+async function importDroppedFiles(files: File[], startStep = 0): Promise<void> {
+  const audioFiles = files.filter((file) => isBeatFileName(file.name));
+  const skipped = files.length - audioFiles.length;
+  if (audioFiles.length === 0) {
+    notify("Перетащите готовый бит в формате WAV, MP3 или OGG");
+    return;
+  }
+
+  let added = 0;
+  let firstError = "";
+  let lastMessage = "";
+  for (const file of audioFiles) {
+    const result = await addBeatFromFile(file, startStep);
+    lastMessage = result.message;
+    if (result.ok) added += 1;
+    else if (!firstError) firstError = result.message;
+  }
+
+  if (audioFiles.length === 1) {
+    notify(lastMessage);
+    return;
+  }
+  if (added > 0) {
+    notify(
+      `Добавлено готовых битов: ${added}` +
+        (skipped > 0 ? `, пропущено неподходящих файлов: ${skipped}` : "")
+    );
+  } else {
+    notify(firstError || "Не удалось добавить перетащенные файлы");
+  }
+}
+
+// --- Drag & drop готового бита ---
+
+let dropDepth = 0;
+
+function hasDraggedFiles(event: DragEvent): boolean {
+  const transfer = event.dataTransfer;
+  if (!transfer) return false;
+  return Array.from(transfer.types).includes("Files") || (transfer.files?.length ?? 0) > 0;
+}
+
+function hideDropHint(): void {
+  dropDepth = 0;
+  dropHint.classList.remove("show");
+  dropHintTitle.textContent = "Отпустите готовый бит";
+  dropHintText.textContent = "WAV, MP3 или OGG — добавится дорожка бита в проект";
+}
+
+function updateDropHint(clientX: number, clientY: number): void {
+  const step = arranger.stepFromPoint(clientX, clientY);
+  if (step === null) {
+    dropHintTitle.textContent = "Отпустите готовый бит";
+    dropHintText.textContent = "WAV, MP3 или OGG — добавится дорожка бита в проект";
+    return;
+  }
+  dropHintTitle.textContent = `Отпустите готовый бит на шаг ${step + 1}`;
+  dropHintText.textContent = "Бит встанет на таймлайн с выбранного места";
+}
+
+window.addEventListener("dragenter", (event) => {
+  if (!hasDraggedFiles(event)) return;
+  event.preventDefault();
+  dropDepth += 1;
+  dropHint.classList.add("show");
+  updateDropHint(event.clientX, event.clientY);
+});
+
+window.addEventListener("dragover", (event) => {
+  if (!hasDraggedFiles(event)) return;
+  event.preventDefault();
+  if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+  dropHint.classList.add("show");
+  updateDropHint(event.clientX, event.clientY);
+});
+
+window.addEventListener("dragleave", () => {
+  if (dropDepth === 0) return;
+  dropDepth = Math.max(0, dropDepth - 1);
+  if (dropDepth === 0) dropHint.classList.remove("show");
+});
+
+window.addEventListener("drop", (event) => {
+  if (!hasDraggedFiles(event)) return;
+  event.preventDefault();
+  const startStep = arranger.stepFromPoint(event.clientX, event.clientY) ?? 0;
+  hideDropHint();
+  const files = Array.from(event.dataTransfer?.files ?? []);
+  if (files.length > 0) void importDroppedFiles(files, startStep);
+});
+
+window.addEventListener("blur", hideDropHint);
+
 function downloadBlob(blob: Blob, fileName: string): void {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
@@ -455,8 +826,30 @@ document.addEventListener("keydown", (event) => {
 
   if (event.code === "Space") {
     event.preventDefault();
+    if (countIn) {
+      cancelCountIn();
+      topbar.setPosition(-1, false);
+      return;
+    }
+    if (recording) {
+      stopRecording();
+      topbar.setPosition(-1, false);
+      return;
+    }
+    if (preparing) return;
+    if (armed) {
+      void startRecordSession();
+      topbar.setPosition(-1, false);
+      return;
+    }
     engine.toggle();
     topbar.setPosition(-1, false);
+    return;
+  }
+
+  if (event.code === "KeyR" && !meta && !event.shiftKey && !event.altKey) {
+    event.preventDefault();
+    toggleRecording();
     return;
   }
 
@@ -498,6 +891,10 @@ document.addEventListener("keydown", (event) => {
     case "KeyI":
       event.preventDefault();
       void importMidi();
+      break;
+    case "KeyB":
+      event.preventDefault();
+      void addBeat();
       break;
     default:
       break;
@@ -577,6 +974,9 @@ bridge()?.onMenu((command: MenuCommand) => {
       break;
     case "importMidi":
       void importMidi();
+      break;
+    case "addBeat":
+      void addBeat();
       break;
     case "togglePlay":
       engine.toggle();

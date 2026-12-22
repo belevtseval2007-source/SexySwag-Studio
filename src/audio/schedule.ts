@@ -1,4 +1,14 @@
-import type { Project, Pattern, Track, AutomationPoint, TrackEffects, Note } from "../types";
+import type {
+  Project,
+  Pattern,
+  Track,
+  AudioClip,
+  AudioTrack,
+  BeatTrack,
+  AutomationPoint,
+  TrackEffects,
+  Note,
+} from "../types";
 import { triggerDrum, click } from "./drums";
 import { playNote } from "./synth";
 import { playSample, getBuffer } from "./sampler";
@@ -51,6 +61,11 @@ export interface LiveScheduleHooks {
   onVstNote?: (track: Track, note: Note, at: number, duration: number) => void;
   /** Обновление громкости/панорамы выходной шины VSTi-дорожки на шаге. */
   onVstInstrumentStep?: (track: Track, at: number, volume: number, pan: number) => void;
+  /**
+   * Регистрирует запущенный аудиоклип (live-режим). Возвращает функцию снятия
+   * с учёта; переданный stop() немедленно останавливает источник.
+   */
+  onAudioClipStarted?: (stop: () => void) => () => void;
 }
 
 /**
@@ -68,14 +83,16 @@ function voiceChain(
   reverbBus?: AudioNode,
   delayBus?: AudioNode,
   vstTarget?: AudioNode,
-  groupTarget?: AudioNode
+  groupTarget?: AudioNode,
+  forcePanner = false
 ) {
   const gain = ctx.createGain();
   gain.gain.value = volume;
   let tail: AudioNode = gain;
+  let panner: StereoPannerNode | null = null;
 
-  if (pan !== 0) {
-    const panner = ctx.createStereoPanner();
+  if (pan !== 0 || forcePanner) {
+    panner = ctx.createStereoPanner();
     panner.pan.value = pan;
     gain.connect(panner);
     tail = panner;
@@ -105,11 +122,204 @@ function voiceChain(
 
   return {
     input: gain as AudioNode,
+    gain,
+    panner,
     dispose() {
       gain.disconnect();
       if (tail !== gain) tail.disconnect();
     },
   };
+}
+
+/**
+ * Возвращает слышимые участки клипа (в шагах таймлайна): участки, перекрытые
+ * более новыми клипами той же дорожки (запись поверх), из звучания исключаются.
+ * Сами клипы при этом не изменяются — старый дубль остаётся в проекте.
+ */
+export function audibleClipSegments(
+  clips: AudioClip[],
+  index: number
+): { start: number; end: number }[] {
+  const clip = clips[index];
+  if (!clip) return [];
+  let segments = [{ start: clip.startStep, end: clip.startStep + clip.lengthSteps }];
+  for (let newer = index + 1; newer < clips.length; newer++) {
+    const other = clips[newer]!;
+    const otherStart = other.startStep;
+    const otherEnd = other.startStep + other.lengthSteps;
+    if (otherEnd <= otherStart) continue;
+
+    const next: { start: number; end: number }[] = [];
+    for (const segment of segments) {
+      if (otherEnd <= segment.start || otherStart >= segment.end) {
+        next.push(segment);
+        continue;
+      }
+      if (otherStart > segment.start) next.push({ start: segment.start, end: otherStart });
+      if (otherEnd < segment.end) next.push({ start: otherEnd, end: segment.end });
+    }
+    segments = next;
+    if (segments.length === 0) break;
+  }
+  return segments;
+}
+
+/** Управление уже запущенным готовым битом (live-режим и офлайн-рендер). */
+export interface BeatPlayback {
+  /** Останавливает источник и освобождает узлы. */
+  stop(): void;
+  /** Плавно меняет громкость дорожки (с учётом автоматизации/мьюта). */
+  setVolume(value: number, at?: number): void;
+  /** Плавно меняет панораму дорожки. */
+  setPan(value: number, at?: number): void;
+}
+
+/**
+ * Запускает готовый бит: аудиофайл звучит целиком с начала воспроизведения,
+ * при loop = true бесшовно повторяется, пока играет проект.
+ */
+export function startBeatTrack(
+  ctx: BaseAudioContext,
+  dest: AudioNode,
+  buffer: AudioBuffer,
+  track: BeatTrack,
+  at: number,
+  reverbBus?: AudioNode,
+  delayBus?: AudioNode,
+  vstTarget?: AudioNode,
+  groupTarget?: AudioNode,
+  offsetSeconds = 0
+): BeatPlayback {
+  const chain = voiceChain(
+    ctx,
+    dest,
+    track.volume,
+    track.pan,
+    track.effects,
+    reverbBus,
+    delayBus,
+    vstTarget,
+    groupTarget,
+    true
+  );
+
+  const source = ctx.createBufferSource();
+  source.buffer = buffer;
+  source.loop = track.loop;
+  source.connect(chain.input);
+
+  let disposed = false;
+  const dispose = (): void => {
+    if (disposed) return;
+    disposed = true;
+    try {
+      source.disconnect();
+    } catch {
+      // Источник уже мог быть отключён.
+    }
+    chain.dispose();
+  };
+  source.onended = dispose;
+  if (offsetSeconds > 0) source.start(at, offsetSeconds);
+  else source.start(at);
+
+  return {
+    stop() {
+      try {
+        source.stop();
+      } catch {
+        // Источник уже остановлен.
+      }
+      dispose();
+    },
+    setVolume(value, when) {
+      const param = chain.gain.gain;
+      const clamped = Math.min(1, Math.max(0, value));
+      if (when === undefined) param.value = clamped;
+      else param.setTargetAtTime(clamped, when, 0.015);
+    },
+    setPan(value, when) {
+      if (!chain.panner) return;
+      const clamped = Math.min(1, Math.max(-1, value));
+      if (when === undefined) chain.panner.pan.value = clamped;
+      else chain.panner.pan.setTargetAtTime(clamped, when, 0.015);
+    },
+  };
+}
+
+/**
+ * Запускает слышимый участок аудиоклипа: создаёт цепочку дорожки и источник
+ * AudioBufferSourceNode, который звучит с offset и определённую длительность.
+ */
+export function startAudioClipSegment(
+  ctx: BaseAudioContext,
+  dest: AudioNode,
+  track: AudioTrack,
+  clip: AudioClip,
+  segment: { start: number; end: number },
+  localStep: number,
+  sd: number,
+  startAt: number,
+  reverbBus?: AudioNode,
+  delayBus?: AudioNode,
+  live?: LiveScheduleHooks
+): void {
+  const buffer = getBuffer(clip.sampleId);
+  if (!buffer) return;
+
+  const segmentOffsetSteps = segment.start - clip.startStep;
+  const offsetSeconds = Math.max(0, (clip.offsetSteps + segmentOffsetSteps) * sd);
+  const available = buffer.duration - offsetSeconds;
+  const lengthSeconds = Math.max(0, (segment.end - segment.start) * sd);
+  if (available <= 0 || lengthSeconds <= 0) return;
+  const playSeconds = Math.min(lengthSeconds, available);
+
+  const autoVol = getAutomatedValue(track.automation?.volume, localStep, track.volume);
+  const currentPan = (track.pan + 1) / 2;
+  const autoPanNorm = getAutomatedValue(track.automation?.pan, localStep, currentPan);
+  const autoPan = autoPanNorm * 2 - 1;
+
+  const chain = voiceChain(
+    ctx,
+    dest,
+    autoVol,
+    autoPan,
+    track.effects,
+    reverbBus,
+    delayBus,
+    live?.vstTargets?.get(track.id),
+    live?.groupTargets?.get(track.id)
+  );
+
+  const source = ctx.createBufferSource();
+  source.buffer = buffer;
+  source.connect(chain.input);
+
+  let unregister: (() => void) | null = null;
+  let disposed = false;
+  const dispose = (): void => {
+    if (disposed) return;
+    disposed = true;
+    unregister?.();
+    chain.dispose();
+  };
+  if (live?.onAudioClipStarted) {
+    unregister = live.onAudioClipStarted(() => {
+      try {
+        source.stop();
+      } catch {
+        // Источник уже остановлен.
+      }
+      try {
+        source.disconnect();
+      } catch {
+        // Ничего.
+      }
+      dispose();
+    });
+  }
+  source.onended = dispose;
+  source.start(startAt, offsetSeconds, playSeconds);
 }
 
 export function scheduleStep(
@@ -122,7 +332,8 @@ export function scheduleStep(
   metronome: boolean,
   reverbBus?: AudioNode,
   delayBus?: AudioNode,
-  live?: LiveScheduleHooks
+  live?: LiveScheduleHooks,
+  timelineStep?: number
 ): number {
   const sd = stepDuration(project.bpm);
   const swingOffset = step % 2 === 1 ? project.swing * sd : 0;
@@ -188,6 +399,37 @@ export function scheduleStep(
           groupTarget
         );
         playSample(ctx, chain.input, buffer, at, note.pitch, note.velocity, () => chain.dispose());
+      }
+      continue;
+    }
+
+    // Готовый бит запускается целиком отдельно (см. startBeatTrack), не по шагам.
+    if (track.kind === "beat") continue;
+
+    if (track.kind === "audio") {
+      // Аудиоклипы привязаны к абсолютному таймлайну транспорта: каждый слышимый
+      // участок запускается один раз, когда транспорт доходит до его начала, и
+      // звучит целиком, даже если длиннее паттерна или переходит через его границу.
+      const clipStep = timelineStep ?? step;
+      for (let index = 0; index < track.clips.length; index++) {
+        const clip = track.clips[index] as AudioClip;
+        for (const segment of audibleClipSegments(track.clips, index)) {
+          if (Math.floor(segment.start + 1e-6) !== clipStep) continue;
+          const fractional = Math.max(0, segment.start - clipStep);
+          startAudioClipSegment(
+            ctx,
+            dest,
+            track,
+            clip,
+            segment,
+            step,
+            sd,
+            at + fractional * sd,
+            reverbBus,
+            delayBus,
+            live
+          );
+        }
       }
       continue;
     }

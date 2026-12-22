@@ -10,6 +10,8 @@ export interface FileActions {
   onExport(): void;
   onExportMidi(): void;
   onImportMidi(): void;
+  /** Клик по кнопке записи: взводит/снимает запись (старт — Пробелом). */
+  onRecord(): void;
 }
 
 export interface Topbar {
@@ -17,6 +19,12 @@ export interface Topbar {
   /** Обновляет индикатор «такт.доля» и состояние кнопки. */
   setPosition(beat: number, playing: boolean): void;
   syncFromStore(): void;
+  /** Показывает/снимает состояние записи на кнопке. */
+  setRecording(recording: boolean): void;
+  /** Показывает/снимает состояние «запись взведена» на кнопке. */
+  setArmed(armed: boolean): void;
+  /** Показывает отсчёт предзапуска в индикаторе позиции (null — убрать). */
+  setCountIn(remaining: number | null): void;
 }
 
 export function createTopbar(engine: AudioEngine, actions: FileActions): Topbar {
@@ -29,6 +37,14 @@ export function createTopbar(engine: AudioEngine, actions: FileActions): Topbar 
 
   const stop = document.createElement("button");
   stop.textContent = "■ Стоп";
+
+  const record = document.createElement("button");
+  record.className = "record";
+  record.textContent = "● Запись";
+  record.title =
+    "Клик — взвести или снять запись. Пробел — начать запись (с предзапуском) и остановить её";
+  let recording = false;
+  let armed = false;
 
   const metro = document.createElement("button");
   metro.textContent = "Метроном";
@@ -118,6 +134,11 @@ export function createTopbar(engine: AudioEngine, actions: FileActions): Topbar 
     engine.stop();
     reflect();
   });
+  record.addEventListener("click", () => {
+    // Снимаем фокус, чтобы следующий Пробел не «нажал» кнопку записи повторно.
+    record.blur();
+    actions.onRecord();
+  });
   metro.addEventListener("click", () => {
     engine.metronome = !engine.metronome;
     metro.classList.toggle("on", engine.metronome);
@@ -142,6 +163,7 @@ export function createTopbar(engine: AudioEngine, actions: FileActions): Topbar 
     brand,
     play,
     stop,
+    record,
     metro,
     field("Проект", name),
     field("BPM", bpm),
@@ -162,6 +184,9 @@ export function createTopbar(engine: AudioEngine, actions: FileActions): Topbar 
   function reflect(): void {
     play.classList.toggle("on", engine.playing);
     play.textContent = engine.playing ? "❚❚ Пауза" : "▶ Старт";
+    record.classList.toggle("recording", recording);
+    record.classList.toggle("armed", armed && !recording);
+    record.textContent = recording ? "■ Стоп записи" : armed ? "● Запись взведена" : "● Запись";
   }
 
   function syncFromStore(): void {
@@ -210,6 +235,21 @@ export function createTopbar(engine: AudioEngine, actions: FileActions): Topbar 
       position.textContent = `${bar}.${part} · ${store.project.bpm}`;
     },
     syncFromStore,
+    setRecording(value: boolean) {
+      recording = value;
+      reflect();
+    },
+    setArmed(value: boolean) {
+      armed = value;
+      reflect();
+    },
+    setCountIn(remaining: number | null) {
+      if (remaining === null) {
+        if (!engine.playing) position.textContent = "1.1 · —";
+        return;
+      }
+      position.textContent = `Предзапуск · ${remaining}`;
+    },
   };
 }
 

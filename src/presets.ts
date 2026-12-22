@@ -27,6 +27,13 @@ const TrackPresetSchema = z.discriminatedUnion("kind", [
     sampleId: z.string(),
     sampleName: z.string(),
   }),
+  PresetBaseSchema.extend({
+    kind: z.literal("beat"),
+    sampleId: z.string(),
+    sampleName: z.string(),
+    loop: z.boolean(),
+    startStep: z.number().int().min(0).max(4096).default(0),
+  }),
 ]);
 
 export type TrackPreset = z.infer<typeof TrackPresetSchema>;
@@ -89,6 +96,17 @@ export function presetFromTrack(track: Track, name: string): TrackPreset | null 
       params: JSON.parse(JSON.stringify(track.params)) as SynthParams,
     };
   }
+  if (track.kind === "beat") {
+    return {
+      ...base,
+      kind: "beat",
+      sampleId: track.sampleId,
+      sampleName: track.sampleName,
+      loop: track.loop,
+      startStep: track.startStep,
+    };
+  }
+  if (track.kind === "audio") return null;
   return {
     ...base,
     kind: "sampler",

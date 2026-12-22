@@ -15,6 +15,9 @@ contextBridge.exposeInMainWorld("studio", {
   /** Загрузить аудио-сэмпл (WAV/MP3/OGG) через системный диалог. */
   openSample: () => ipcRenderer.invoke("sample:open"),
 
+  /** Загрузить готовый бит (WAV/MP3/OGG) через системный диалог. */
+  openBeat: () => ipcRenderer.invoke("beat:open"),
+
   /** Экспортировать проект в MIDI-файл. */
   exportMidi: (bytes, suggestedName) => ipcRenderer.invoke("midi:export", bytes, suggestedName),
 

@@ -98,7 +98,11 @@ export function createPianoRoll(engine: AudioEngine): PianoRoll {
       const message = document.createElement("div");
       message.className = "empty-hint";
       message.textContent = track
-        ? `«${track.name}» — барабанная дорожка. Выберите синт или сэмплер, чтобы рисовать ноты.`
+        ? track.kind === "beat"
+          ? `«${track.name}» — дорожка готового бита. Бит звучит целиком с начала воспроизведения.`
+          : track.kind === "audio"
+            ? `«${track.name}» — аудиодорожка. Клипы записываются, режутся и перемещаются в арранжере.`
+            : `«${track.name}» — барабанная дорожка. Выберите синт или сэмплер, чтобы рисовать ноты.`
         : "Нет выбранной дорожки.";
       wrap.replaceChildren(message);
       return;
