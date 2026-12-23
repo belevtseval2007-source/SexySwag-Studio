@@ -248,6 +248,51 @@ input[type="range"] {
 .arranger {
   /* flex: 1;  <-- УДАЛИТЬ или закомментировать */
   height: 100%;
+  position: relative;
+  overflow: hidden;
+}
+
+.seek-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: #ffb454;
+  box-shadow: 0 0 8px rgba(255, 180, 84, 0.55);
+  pointer-events: none;
+  z-index: 6;
+}
+
+.seek-handle {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 26px;
+  height: 24px;
+  border-radius: 3px 3px 10px 10px;
+  background: #ffb454;
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.5);
+  cursor: ew-resize;
+  pointer-events: auto;
+}
+
+.seek-handle::after {
+  content: "";
+  position: absolute;
+  inset: -4px -6px -6px;
+}
+
+.seek-handle::before {
+  content: "";
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  top: 6px;
+  bottom: 6px;
+  border-left: 1px solid rgba(0, 0, 0, 0.55);
+  border-right: 1px solid rgba(0, 0, 0, 0.55);
 }
 
 .scroll {
@@ -366,6 +411,28 @@ input[type="range"] {
   outline: 1px solid rgba(255, 255, 255, 0.55);
 }
 
+.drum-lane {
+  position: relative;
+  height: 100%;
+  flex: none;
+  margin-left: 2px;
+  background-repeat: repeat-x;
+  background-position: 0 center;
+  background-size: auto 26px;
+  cursor: pointer;
+}
+
+.cell-hover {
+  position: absolute;
+  top: 8px;
+  width: 26px;
+  height: 26px;
+  box-sizing: border-box;
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  border-radius: 3px;
+  pointer-events: none;
+}
+
 .beat-lane {
   position: relative;
   height: 100%;
@@ -401,6 +468,34 @@ input[type="range"] {
 
 .beat-clip.looped {
   border: 1px solid rgba(255, 255, 255, 0.35);
+}
+
+.beat-clip-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.beat-clip .beat-loop {
+  flex: none;
+  margin-left: 6px;
+  background: rgba(0, 0, 0, 0.28);
+  color: #fff;
+  border-color: rgba(255, 255, 255, 0.35);
+  font-size: 12px;
+  line-height: 1;
+}
+
+.beat-clip .beat-loop.active {
+  background: #fff;
+  color: #111;
+  border-color: #fff;
+}
+
+.mini.audition {
+  font-weight: 700;
 }
 
 /* --- Аудиодорожка (запись голоса): клипы, волна, нож --- */
@@ -514,6 +609,48 @@ input[type="range"] {
 
 .playhead.live {
   opacity: 0.85;
+}
+
+/* --- Контекстное меню --- */
+
+.context-menu {
+  position: fixed;
+  z-index: 1000;
+  min-width: 210px;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  background: var(--bg-panel-2);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+}
+
+.context-menu-item {
+  padding: 6px 10px;
+  text-align: left;
+  font-size: 12px;
+  color: var(--text);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.context-menu-item:hover {
+  background: var(--bg-cell);
+  border-color: var(--line);
+}
+
+.context-menu-item.danger {
+  color: var(--danger);
+}
+
+.context-menu-sep {
+  height: 1px;
+  margin: 3px 4px;
+  background: var(--line);
 }
 
 /* --- Нижняя панель: piano roll + инспектор --- */
@@ -907,6 +1044,8 @@ input[type="range"] {
 ::-webkit-scrollbar-thumb {
   background: #333b4d;
   border-radius: 6px;
+  min-width: 24px;
+  min-height: 24px;
 }
 
 ::-webkit-scrollbar-track {

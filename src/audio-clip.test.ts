@@ -197,7 +197,7 @@ describe("аудиодорожка и запись голоса", () => {
       schemaVersion: number;
       name: string;
     };
-    expect(migrated.schemaVersion).toBe(12);
+    expect(migrated.schemaVersion).toBe(13);
     expect(migrated.name).toBe("Старый");
   });
 

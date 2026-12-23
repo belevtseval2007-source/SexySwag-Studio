@@ -61,11 +61,13 @@ export interface LiveScheduleHooks {
   onVstNote?: (track: Track, note: Note, at: number, duration: number) => void;
   /** Обновление громкости/панорамы выходной шины VSTi-дорожки на шаге. */
   onVstInstrumentStep?: (track: Track, at: number, volume: number, pan: number) => void;
+  /** Проверка слышимости дорожки с учётом одиночного прослушивания (по умолчанию isAudible). */
+  isAudible?: (track: Track, tracks: Track[]) => boolean;
   /**
-   * Регистрирует запущенный аудиоклип (live-режим). Возвращает функцию снятия
-   * с учёта; переданный stop() немедленно останавливает источник.
+   * Регистрирует запущенный аудиоклип (live-режим) с ID его дорожки. Возвращает
+   * функцию снятия с учёта; переданный stop() немедленно останавливает источник.
    */
-  onAudioClipStarted?: (stop: () => void) => () => void;
+  onAudioClipStarted?: (stop: () => void, trackId: string) => () => void;
 }
 
 /**
@@ -172,6 +174,10 @@ export interface BeatPlayback {
   setVolume(value: number, at?: number): void;
   /** Плавно меняет панораму дорожки. */
   setPan(value: number, at?: number): void;
+  /** Включает/выключает цикл на лету: при выключении бит доигрывает до конца файла. */
+  setLoop(loop: boolean): void;
+  /** true, если источник уже закончил звучание. */
+  readonly ended: boolean;
 }
 
 /**
@@ -209,9 +215,11 @@ export function startBeatTrack(
   source.connect(chain.input);
 
   let disposed = false;
+  let ended = false;
   const dispose = (): void => {
     if (disposed) return;
     disposed = true;
+    ended = true;
     try {
       source.disconnect();
     } catch {
@@ -244,6 +252,12 @@ export function startBeatTrack(
       if (when === undefined) chain.panner.pan.value = clamped;
       else chain.panner.pan.setTargetAtTime(clamped, when, 0.015);
     },
+    setLoop(loop) {
+      source.loop = loop;
+    },
+    get ended() {
+      return ended;
+    },
   };
 }
 
@@ -262,15 +276,16 @@ export function startAudioClipSegment(
   startAt: number,
   reverbBus?: AudioNode,
   delayBus?: AudioNode,
-  live?: LiveScheduleHooks
+  live?: LiveScheduleHooks,
+  skipSeconds = 0
 ): void {
   const buffer = getBuffer(clip.sampleId);
   if (!buffer) return;
 
   const segmentOffsetSteps = segment.start - clip.startStep;
-  const offsetSeconds = Math.max(0, (clip.offsetSteps + segmentOffsetSteps) * sd);
+  const offsetSeconds = Math.max(0, (clip.offsetSteps + segmentOffsetSteps) * sd + skipSeconds);
   const available = buffer.duration - offsetSeconds;
-  const lengthSeconds = Math.max(0, (segment.end - segment.start) * sd);
+  const lengthSeconds = Math.max(0, (segment.end - segment.start) * sd - skipSeconds);
   if (available <= 0 || lengthSeconds <= 0) return;
   const playSeconds = Math.min(lengthSeconds, available);
 
@@ -316,10 +331,63 @@ export function startAudioClipSegment(
         // Ничего.
       }
       dispose();
-    });
+    }, track.id);
   }
   source.onended = dispose;
   source.start(startAt, offsetSeconds, playSeconds);
+}
+
+/**
+ * Запускает аудиоклипы, которые при старте с позиции `seekStep` уже звучат
+ * или начинаются в неполном первом шаге до следующей границы сетки.
+ */
+export function startAudioClipsAtSeek(
+  ctx: BaseAudioContext,
+  dest: AudioNode,
+  project: Project,
+  pattern: Pattern,
+  seekStep: number,
+  startTime: number,
+  reverbBus?: AudioNode,
+  delayBus?: AudioNode,
+  live?: LiveScheduleHooks
+): void {
+  const sd = stepDuration(project.bpm);
+  const seekSeconds = seekStep * sd;
+  const seekEndSeconds = Math.ceil(seekStep - 1e-6) * sd;
+  for (const track of pattern.tracks) {
+    if (track.kind !== "audio") continue;
+    const audible = live?.isAudible
+      ? live.isAudible(track, pattern.tracks)
+      : isAudible(track, pattern.tracks);
+    if (!audible) continue;
+
+    for (let index = 0; index < track.clips.length; index++) {
+      const clip = track.clips[index] as AudioClip;
+      for (const segment of audibleClipSegments(track.clips, index)) {
+        const segStart = segment.start * sd;
+        const segEnd = segment.end * sd;
+        if (segEnd <= seekSeconds || segStart >= seekEndSeconds) continue;
+        const skipSeconds = Math.max(0, seekSeconds - segStart);
+        const startAt = startTime + Math.max(0, segStart - seekSeconds);
+        const localStep = Math.floor(seekStep) % pattern.length;
+        startAudioClipSegment(
+          ctx,
+          dest,
+          track,
+          clip,
+          segment,
+          localStep,
+          sd,
+          startAt,
+          reverbBus,
+          delayBus,
+          live,
+          skipSeconds
+        );
+      }
+    }
+  }
 }
 
 export function scheduleStep(
@@ -344,7 +412,10 @@ export function scheduleStep(
   }
 
   for (const track of pattern.tracks) {
-    if (!isAudible(track, pattern.tracks)) continue;
+    const audible = live?.isAudible
+      ? live.isAudible(track, pattern.tracks)
+      : isAudible(track, pattern.tracks);
+    if (!audible) continue;
 
     const autoVol = getAutomatedValue(track.automation?.volume, step, track.volume);
     const currentPan = (track.pan + 1) / 2;

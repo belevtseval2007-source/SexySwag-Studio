@@ -329,11 +329,12 @@ export interface VstStreamRuntime {
 export interface CreateVstStreamOptions {
   blockSize?: number;
   latencyBlocks?: number;
+  bpm?: number;
   onError?: (message: string) => void;
 }
 
 export function vstSlotKey(slot: VstSlot): string {
-  return `${slot.path.toLowerCase()}|${slot.classId.toLowerCase()}`;
+  return `${slot.format}|${slot.path.toLowerCase()}|${slot.classId.toLowerCase()}`;
 }
 
 export async function createVstStream(
@@ -343,14 +344,16 @@ export async function createVstStream(
   options: CreateVstStreamOptions = {}
 ): Promise<VstStreamRuntime> {
   const api = bridge()?.vst;
-  if (!api) throw new Error("VST3-хостинг доступен только в Electron");
+  if (!api) throw new Error("VST-хостинг доступен только в Electron");
 
   const blockSize = options.blockSize ?? VST_STREAM_BLOCK_SIZE;
   const latencyBlocks = options.latencyBlocks ?? VST_STREAM_LATENCY_BLOCKS;
+  const format = slot.format;
 
   await ensureVstStreamWorklet(ctx);
 
   const opened = await api.streamOpen({
+    format,
     pluginPath: slot.path,
     classId: slot.classId,
     sampleRate: ctx.sampleRate,
@@ -359,10 +362,11 @@ export async function createVstStream(
     program: slot.program || undefined,
     mode,
     blockSize,
+    bpm: options.bpm,
   });
 
   if (!opened.ok || typeof opened.streamId !== "number") {
-    throw new Error(opened.error || `Не удалось открыть VST3-поток для ${slot.name}`);
+    throw new Error(opened.error || `Не удалось открыть VST-поток для ${slot.name}`);
   }
   const streamId = opened.streamId;
 
@@ -409,6 +413,7 @@ export async function createVstStream(
 
     const request = {
       streamId,
+      format,
       numSamples: Number(msg.numSamples) || blockSize,
       channels: msg.left && msg.right ? ([msg.left, msg.right] as Float32Array[]) : undefined,
       events: Array.isArray(msg.events) ? (msg.events as VstStreamEvent[]) : undefined,
@@ -502,6 +507,7 @@ export async function createVstStream(
       lastProgramKey = programKey;
       await apiNow.streamConfigure({
         streamId,
+        format,
         params: nextSlot.params,
         program: programChanged ? nextSlot.program : undefined,
       });
@@ -536,7 +542,7 @@ export async function createVstStream(
         // Ничего.
       }
       try {
-        await bridge()?.vst?.streamClose({ streamId });
+        await bridge()?.vst?.streamClose({ streamId, format });
       } catch {
         // Хост мог быть уже остановлен.
       }

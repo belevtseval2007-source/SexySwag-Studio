@@ -6,6 +6,7 @@ OGRAN.md
 ogran.md
 detroit.mp3
 build/node
+build/node32
 *.log
 .DS_Store
 .vite

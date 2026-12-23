@@ -11,6 +11,7 @@ export interface Mixer {
 export interface MixerActions {
   onOpenMasterVst?: () => void;
   onOpenGroupVst?: (groupId: string) => void;
+  onToggleAudition?: (trackId: string) => void;
 }
 
 export function createMixer(engine: AudioEngine, actions: MixerActions = {}): Mixer {
@@ -27,7 +28,7 @@ export function createMixer(engine: AudioEngine, actions: MixerActions = {}): Mi
   const addGroupBtn = document.createElement("button");
   addGroupBtn.className = "mini";
   addGroupBtn.textContent = "+ Группа";
-  addGroupBtn.title = "Создать групповую шину с собственным VST3-слотом";
+  addGroupBtn.title = "Создать групповую шину с собственным VST-слотом";
   addGroupBtn.addEventListener("click", () => store.addGroup());
 
   head.append(title, hint, addGroupBtn);
@@ -80,10 +81,10 @@ export function createMixer(engine: AudioEngine, actions: MixerActions = {}): Mi
     const activeMasterVst = masterVst && masterVst.enabled ? masterVst : null;
     const vstBtn = document.createElement("button");
     vstBtn.className = `mini${activeMasterVst ? " active" : ""}`;
-    vstBtn.textContent = "VST3";
+    vstBtn.textContent = "VST";
     vstBtn.title = activeMasterVst
       ? `Мастер-шина: ${activeMasterVst.name}`
-      : "Назначить VST3-эффект на мастер-шину";
+      : "Назначить VST3/VST2-эффект на мастер-шину";
     vstBtn.addEventListener("click", () => actions.onOpenMasterVst?.());
 
     master.append(label, slider, value, vstBtn);
@@ -102,6 +103,7 @@ export function createMixer(engine: AudioEngine, actions: MixerActions = {}): Mi
   ): HTMLElement {
     const card = document.createElement("div");
     card.className = `strip${id === store.selectedTrackId ? " selected" : ""}`;
+    card.dataset.trackId = id;
     card.addEventListener("click", () => store.select(id));
 
     const title = document.createElement("div");
@@ -149,7 +151,18 @@ export function createMixer(engine: AudioEngine, actions: MixerActions = {}): Mi
       event.stopPropagation();
       store.toggleSolo(id);
     });
-    buttons.append(muteBtn, soloBtn);
+    const auditioning = store.auditionTrackId === id;
+    const auditionBtn = document.createElement("button");
+    auditionBtn.className = `mini audition${auditioning ? " active" : ""}`;
+    auditionBtn.textContent = "♪";
+    auditionBtn.title = auditioning
+      ? "Идёт прослушивание только этой дорожки — клик, чтобы вернуться к общему миксу"
+      : "Прослушать только эту дорожку";
+    auditionBtn.addEventListener("click", (event) => {
+      event.stopPropagation();
+      actions.onToggleAudition?.(id);
+    });
+    buttons.append(muteBtn, soloBtn, auditionBtn);
 
     const groupSelect = document.createElement("select");
     groupSelect.className = "group-select";
@@ -220,10 +233,10 @@ export function createMixer(engine: AudioEngine, actions: MixerActions = {}): Mi
     const activeVst = group.vst && group.vst.enabled ? group.vst : null;
     const vstBtn = document.createElement("button");
     vstBtn.className = `mini${activeVst ? " active" : ""}`;
-    vstBtn.textContent = "VST3";
+    vstBtn.textContent = "VST";
     vstBtn.title = activeVst
       ? `Группа ${group.name}: ${activeVst.name}`
-      : `Назначить VST3-эффект на группу ${group.name}`;
+      : `Назначить VST3/VST2-эффект на группу ${group.name}`;
     vstBtn.addEventListener("click", () => actions.onOpenGroupVst?.(group.id));
 
     buttons.append(muteBtn, vstBtn);

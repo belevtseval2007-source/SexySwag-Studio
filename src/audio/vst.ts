@@ -1,4 +1,4 @@
-// Клиент VST3: renderer общается с нативным хостом только через preload/IPC.
+// Клиент VST3/VST2: renderer общается с нативным хостом только через preload/IPC.
 import { bridge } from "../bridge";
 import type { VstDescribeResult, VstInstrumentRequest, VstProgramsResult } from "../bridge";
 import type {
@@ -31,7 +31,7 @@ export async function scanVstPlugins(extraDirs: string[] = []): Promise<VstScanO
       ok: false,
       plugins: [],
       errors: [],
-      error: "VST3-хостинг доступен только в Electron",
+      error: "VST-хостинг доступен только в Electron",
     };
   }
   try {
@@ -64,15 +64,17 @@ export async function loadVstParameters(
 ): Promise<VstParametersOutcome> {
   const api = bridge()?.vst;
   if (!api) {
-    return { ok: false, parameters: [], error: "VST3-хостинг доступен только в Electron" };
+    return { ok: false, parameters: [], error: "VST-хостинг доступен только в Electron" };
   }
   try {
     const result = await api.parameters({
+      format: slot.format,
       pluginPath: slot.path,
       classId: slot.classId,
       sampleRate,
       state: slot.state || undefined,
       params: slot.params,
+      program: slot.program ?? null,
     });
     return {
       ok: result.ok,
@@ -93,15 +95,17 @@ export interface VstStateOutcome {
 export async function captureVstState(slot: VstSlot, sampleRate = 44100): Promise<VstStateOutcome> {
   const api = bridge()?.vst;
   if (!api) {
-    return { ok: false, error: "VST3-хостинг доступен только в Electron" };
+    return { ok: false, error: "VST-хостинг доступен только в Electron" };
   }
   try {
     const result = await api.state({
+      format: slot.format,
       pluginPath: slot.path,
       classId: slot.classId,
       sampleRate,
       state: slot.state || undefined,
       params: slot.params,
+      program: slot.program ?? null,
     });
     return { ok: result.ok, state: result.state, error: result.error };
   } catch (error) {
@@ -119,10 +123,11 @@ export async function processWithVst(
 
   const api = bridge()?.vst;
   if (!api) {
-    throw new Error("VST3-хостинг доступен только в Electron");
+    throw new Error("VST-хостинг доступен только в Electron");
   }
 
   const result = await api.process({
+    format: slot.format,
     pluginPath: slot.path,
     classId: slot.classId,
     sampleRate,
@@ -147,9 +152,10 @@ export async function describeVstPlugin(
   sampleRate = 44100
 ): Promise<VstDescribeResult> {
   const api = bridge()?.vst;
-  if (!api) return { ok: false, error: "VST3-хостинг доступен только в Electron" };
+  if (!api) return { ok: false, error: "VST-хостинг доступен только в Electron" };
   try {
     return await api.describe({
+      format: slot.format,
       pluginPath: slot.path,
       classId: slot.classId,
       sampleRate,
@@ -169,15 +175,17 @@ export async function loadVstPrograms(
       ok: false,
       programs: [],
       hasPrograms: false,
-      error: "VST3-хостинг доступен только в Electron",
+      error: "VST-хостинг доступен только в Electron",
     };
   try {
     const result = await api.programs({
+      format: slot.format,
       pluginPath: slot.path,
       classId: slot.classId,
       sampleRate,
       state: slot.state || undefined,
       params: slot.params,
+      program: slot.program ?? null,
     });
     return {
       ok: result.ok,
@@ -202,9 +210,10 @@ export async function renderVstInstrument(
   }
 
   const api = bridge()?.vst;
-  if (!api) return { ok: false, error: "VST3-хостинг доступен только в Electron" };
+  if (!api) return { ok: false, error: "VST-хостинг доступен только в Electron" };
 
   const request: VstInstrumentRequest = {
+    format: slot.format,
     pluginPath: slot.path,
     classId: slot.classId,
     sampleRate,
@@ -239,7 +248,7 @@ export function collectVstSlots(
   const seen = new Set<string>();
   const add = (slot: VstSlot | null | undefined) => {
     if (!slot?.enabled) return;
-    const key = `${slot.path}|${slot.classId}`;
+    const key = `${slot.format}|${slot.path}|${slot.classId}`;
     if (seen.has(key)) return;
     seen.add(key);
     result.push(slot);

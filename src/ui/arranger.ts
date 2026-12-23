@@ -6,6 +6,7 @@ import {
   DRUM_VOICES,
   type AudioClip,
   type AudioTrack,
+  type DrumTrack,
   type DrumVoice,
   type Track,
   type AutomationParam,
@@ -15,6 +16,7 @@ import { bridge } from "../bridge";
 import { getBuffer, loadSample } from "../audio/sampler";
 import { getProjectAudioContext } from "../audio/engine";
 import { stepDuration } from "../audio/schedule";
+import { TIMELINE_STEPS, clampTimelineStep, timelineStepAtX } from "../timeline";
 
 export interface Arranger {
   element: HTMLElement;
@@ -23,11 +25,21 @@ export interface Arranger {
   setStep(step: number): void;
   /** Шаг таймлайна под точкой окна (для drag & drop бита); null — вне сетки. */
   stepFromPoint(clientX: number, clientY: number): number | null;
+  /** Позиция ползунка перемотки (в шагах таймлайна). */
+  setSeekStep(step: number): void;
 }
 
 export interface ArrangerOptions {
   /** Добавить готовый бит из аудиофайла (диалог открывает main.ts). */
   onAddBeat?: () => void;
+  /** Открыть окно VST-плагинов для дорожки. */
+  onOpenVst?: (trackId: string) => void;
+  /** Показать дорожку в окне микшера. */
+  onOpenMixer?: (trackId: string) => void;
+  /** Включить/выключить прослушивание только этой дорожки. */
+  onToggleAudition?: (trackId: string) => void;
+  /** Перемещение ползунка перемотки; final — отпускание мыши. */
+  onSeekStepChange?: (step: number, final: boolean) => void;
 }
 
 const CW = 26; // ширина шага, должна совпадать с --cw в стилях
@@ -53,14 +65,27 @@ export function createArranger(engine: AudioEngine, options: ArrangerOptions = {
   const playhead = document.createElement("div");
   playhead.className = "playhead";
 
-  scroll.append(rows, playhead);
-  root.append(head, scroll);
+  scroll.append(rows);
+
+  const seekLine = document.createElement("div");
+  seekLine.className = "seek-line";
+  seekLine.title = "Перемотка: перетащите за ручку сверху, чтобы начать с нужного места";
+  const seekHandle = document.createElement("div");
+  seekHandle.className = "seek-handle";
+  seekHandle.title = "Ползунок перемотки — удерживайте и тяните мышью";
+  seekLine.append(seekHandle);
+  root.append(head, scroll, seekLine);
+
+  let seekStep = clampTimelineStep(engine.startPositionStep);
 
   // Текущий режим редактирования
   let editMode: "steps" | AutomationParam = "steps";
   // Режим ножа для аудиоклипов и выбранный клип (для Delete).
   let sliceMode = false;
   let selectedClip: { trackId: string; clipId: string } | null = null;
+  function toggleAudition(trackId: string): void {
+    options.onToggleAudition?.(trackId);
+  }
 
   const spacer = document.createElement("div");
   spacer.className = "spacer";
@@ -97,6 +122,79 @@ export function createArranger(engine: AudioEngine, options: ArrangerOptions = {
       const modes: ("steps" | AutomationParam)[] = ["steps", "volume", "pan", "cutoff"];
       btn.classList.toggle("primary", modes[i] === editMode);
     });
+  }
+
+  function updateSeekLine(): void {
+    const scrollRect = scroll.getBoundingClientRect();
+    const rootRect = root.getBoundingClientRect();
+    const gridLeft = scrollRect.left - rootRect.left - scroll.scrollLeft + HEAD + 2;
+    seekLine.style.left = `${gridLeft + seekStep * STEP_W}px`;
+  }
+
+  function gridLeftClientX(): number {
+    const scrollRect = scroll.getBoundingClientRect();
+    return scrollRect.left - scroll.scrollLeft + HEAD + 2;
+  }
+
+  function seekStepAtClientX(clientX: number): number {
+    return timelineStepAtX(clientX, gridLeftClientX(), STEP_W);
+  }
+
+  let scrubbing = false;
+
+  function applyScrubStep(step: number, final: boolean): void {
+    seekStep = step;
+    updateSeekLine();
+    options.onSeekStepChange?.(step, final);
+  }
+
+  function beginSeekDrag(clientX: number): void {
+    scrubbing = true;
+    applyScrubStep(seekStepAtClientX(clientX), false);
+  }
+
+  seekHandle.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    beginSeekDrag(event.clientX);
+  });
+
+  // Захват за верхнюю часть окна дорожек (шапка/полоса ручки) тоже начинает перемотку:
+  // не нужно целиком попадать в маленькую ручку.
+  root.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0 || scrubbing) return;
+    const target = event.target as HTMLElement | null;
+    if (target?.closest("button, input, select, textarea, a, .seek-handle")) return;
+    const rootRect = root.getBoundingClientRect();
+    const scrollRect = scroll.getBoundingClientRect();
+    const headHeight = scrollRect.top - rootRect.top;
+    const relativeY = event.clientY - rootRect.top;
+    if (relativeY < 0 || relativeY > headHeight + 12) return;
+    event.preventDefault();
+    event.stopPropagation();
+    beginSeekDrag(event.clientX);
+  });
+
+  window.addEventListener("pointermove", (event) => {
+    if (!scrubbing) return;
+    applyScrubStep(seekStepAtClientX(event.clientX), false);
+  });
+
+  const finishSeekDrag = (event: PointerEvent): void => {
+    if (!scrubbing) return;
+    scrubbing = false;
+    applyScrubStep(seekStepAtClientX(event.clientX), true);
+  };
+  window.addEventListener("pointerup", finishSeekDrag);
+  window.addEventListener("pointercancel", finishSeekDrag);
+
+  scroll.addEventListener("scroll", updateSeekLine);
+  window.addEventListener("resize", updateSeekLine);
+
+  /** Длина сетки: сразу вся, без догрузки при прокрутке. */
+  function timelineSteps(): number {
+    return TIMELINE_STEPS;
   }
 
   const addBeatButton = button("＋ Бит", () => {
@@ -140,19 +238,162 @@ export function createArranger(engine: AudioEngine, options: ArrangerOptions = {
     store.addSamplerTrack(res.name, sampleId);
   }
 
-  function clearSelected(): void {
-    const track = store.selectedTrack;
-    if (!track) return;
+  function clearTrack(track: Track): void {
     if (track.kind === "drum") store.clearTrackSteps(track.id);
     else if (track.kind === "instrument" || track.kind === "sampler") store.clearNotes(track.id);
     else if (track.kind === "audio") store.clearAudioClips(track.id);
   }
 
+  function clearSelected(): void {
+    const track = store.selectedTrack;
+    if (track) clearTrack(track);
+  }
+
+  /** Дорожка ударных: одна широкая полоса с повторяющимся фоном-паттерном. */
+  function buildDrumLane(track: DrumTrack): HTMLElement {
+    const totalSteps = timelineSteps();
+    const lane = document.createElement("div");
+    lane.className = "drum-lane";
+    lane.style.width = `${totalSteps * STEP_W}px`;
+    lane.style.backgroundImage = `url(${drumPatternBackground(track, store.length)})`;
+    lane.title = "Клик — переключить шаг; паттерн повторяется по всей длине";
+    if (editMode !== "steps") lane.style.display = "none";
+
+    const hover = document.createElement("div");
+    hover.className = "cell-hover";
+    hover.style.display = "none";
+    lane.append(hover);
+
+    const hitAt = (clientX: number): { step: number; base: number } | null => {
+      const rect = lane.getBoundingClientRect();
+      const x = clientX - rect.left;
+      if (x < 0) return null;
+      const step = Math.min(totalSteps - 1, Math.floor(x / STEP_W));
+      return { step, base: step % store.length };
+    };
+
+    lane.addEventListener("pointermove", (event) => {
+      const hit = hitAt(event.clientX);
+      if (!hit) {
+        hover.style.display = "none";
+        return;
+      }
+      hover.style.display = "block";
+      hover.style.left = `${hit.step * STEP_W}px`;
+    });
+    lane.addEventListener("pointerleave", () => {
+      hover.style.display = "none";
+    });
+    lane.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0) return;
+      const hit = hitAt(event.clientX);
+      if (!hit) return;
+      store.toggleStep(track.id, hit.base);
+      if (track.steps[hit.base]) engine.previewDrum(track.voice);
+    });
+    return lane;
+  }
+
+  // --- Контекстное меню дорожки ---
+
+  let openMenu: HTMLElement | null = null;
+
+  function closeMenu(): void {
+    if (!openMenu) return;
+    openMenu.remove();
+    openMenu = null;
+  }
+
+  function showTrackMenu(track: Track, clientX: number, clientY: number): void {
+    closeMenu();
+    store.select(track.id);
+
+    const menu = document.createElement("div");
+    menu.className = "context-menu";
+    menu.addEventListener("contextmenu", (event) => event.preventDefault());
+
+    const addItem = (label: string, action: () => void, className = ""): void => {
+      const item = document.createElement("button");
+      item.type = "button";
+      item.className = `context-menu-item${className ? ` ${className}` : ""}`;
+      item.textContent = label;
+      item.addEventListener("click", () => {
+        closeMenu();
+        action();
+      });
+      menu.append(item);
+    };
+    const addSeparator = (): void => {
+      const separator = document.createElement("div");
+      separator.className = "context-menu-sep";
+      menu.append(separator);
+    };
+
+    addItem("Переименовать…", () => {
+      const next = window.prompt("Название дорожки", track.name);
+      if (next !== null) store.setTrackName(track.id, next.trim() || track.name);
+    });
+    addItem(track.mute ? "Включить звук (снять M)" : "Заглушить (M)", () =>
+      store.toggleMute(track.id)
+    );
+    addItem(track.solo ? "Снять соло (S)" : "Соло (S)", () => store.toggleSolo(track.id));
+    addItem(
+      store.auditionTrackId === track.id
+        ? "Вернуться к общему миксу"
+        : "Прослушать только эту дорожку",
+      () => toggleAudition(track.id)
+    );
+    if (track.kind === "beat") {
+      addItem(track.loop ? "Выключить цикл бита" : "Зациклить бит", () =>
+        store.setBeatLoop(track.id, !track.loop)
+      );
+    }
+
+    addSeparator();
+    if (track.vst) {
+      addItem(`Настроить VST: ${track.vst.name}…`, () => options.onOpenVst?.(track.id));
+      addItem("Убрать VST-плагин", () => store.setTrackVst(track.id, null));
+    } else {
+      addItem("Добавить VST-плагин…", () => options.onOpenVst?.(track.id));
+    }
+    addItem("Открыть в микшере", () => options.onOpenMixer?.(track.id));
+
+    addSeparator();
+    addItem("Поднять дорожку", () => store.moveTrack(track.id, -1));
+    addItem("Опустить дорожку", () => store.moveTrack(track.id, 1));
+    if (track.kind !== "beat") addItem("Очистить дорожку", () => clearTrack(track));
+    addItem("Удалить дорожку", () => store.removeTrack(track.id), "danger");
+
+    document.body.append(menu);
+    const rect = menu.getBoundingClientRect();
+    const x = Math.max(4, Math.min(clientX, window.innerWidth - rect.width - 4));
+    const y = Math.max(4, Math.min(clientY, window.innerHeight - rect.height - 4));
+    menu.style.left = `${x}px`;
+    menu.style.top = `${y}px`;
+    openMenu = menu;
+  }
+
+  window.addEventListener(
+    "pointerdown",
+    (event) => {
+      if (openMenu && !openMenu.contains(event.target as Node)) closeMenu();
+    },
+    true
+  );
+  window.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") closeMenu();
+  });
+  window.addEventListener("blur", closeMenu);
+  scroll.addEventListener("scroll", closeMenu);
+
   function render(): void {
     rows.replaceChildren();
     for (const track of store.tracks) rows.append(buildRow(track));
+    // Playhead живёт внутри прокручиваемого содержимого и двигается вместе с сеткой.
+    rows.append(playhead);
     positionPlayhead(currentStep);
     updateModeButtons();
+    updateSeekLine();
   }
 
   function buildRow(track: Track): HTMLElement {
@@ -177,6 +418,11 @@ export function createArranger(engine: AudioEngine, options: ArrangerOptions = {
     const rowhead = document.createElement("div");
     rowhead.className = "rowhead";
     rowhead.addEventListener("click", () => store.select(track.id));
+    rowhead.addEventListener("contextmenu", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      showTrackMenu(track, event.clientX, event.clientY);
+    });
 
     const chip = document.createElement("div");
     chip.className = "chip";
@@ -214,8 +460,8 @@ export function createArranger(engine: AudioEngine, options: ArrangerOptions = {
     if (track.vst) {
       const vst = document.createElement("span");
       vst.className = "vst-badge";
-      vst.textContent = "VST3";
-      vst.title = `${track.vst.name}${track.vst.vendor ? ` (${track.vst.vendor})` : ""} — применяется при экспорте WAV`;
+      vst.textContent = "VST";
+      vst.title = `${track.vst.name}${track.vst.vendor ? ` (${track.vst.vendor})` : ""} (${track.vst.format === "vst2" ? "VST2" : "VST3"}) — применяется при экспорте WAV`;
       sub.append(vst);
     }
 
@@ -235,7 +481,19 @@ export function createArranger(engine: AudioEngine, options: ArrangerOptions = {
       store.toggleSolo(track.id);
     });
 
-    sub.append(mute, solo);
+    const audition = document.createElement("button");
+    const auditioning = store.auditionTrackId === track.id;
+    audition.className = `mini audition${auditioning ? " active" : ""}`;
+    audition.textContent = "♪";
+    audition.title = auditioning
+      ? "Идёт прослушивание только этой дорожки — клик, чтобы вернуться к общему миксу"
+      : "Прослушать только эту дорожку";
+    audition.addEventListener("click", (event) => {
+      event.stopPropagation();
+      toggleAudition(track.id);
+    });
+
+    sub.append(mute, solo, audition);
     meta.append(name, sub);
     rowhead.append(chip, meta);
 
@@ -270,42 +528,38 @@ export function createArranger(engine: AudioEngine, options: ArrangerOptions = {
     rowMain.append(rowhead);
 
     // --- СЕТКА ШАГОВ ---
-    const cells = document.createElement("div");
-    cells.className = "cells";
-    cells.style.setProperty("--cell-color", track.color);
-    cells.style.display = editMode === "steps" ? "flex" : "none";
-
     if (track.kind === "drum") {
-      for (let step = 0; step < store.length; step++) {
-        const cell = document.createElement("div");
-        cell.className = "cell";
-        cell.dataset.step = String(step);
-        if (step % 4 === 0) cell.classList.add("beat");
-        if (step % 16 === 0) cell.classList.add("bar");
-        if (track.steps[step]) cell.classList.add("on");
-        cell.addEventListener("pointerdown", () => {
-          store.toggleStep(track.id, step);
-          if (track.steps[step]) engine.previewDrum(track.voice);
-        });
-        cells.append(cell);
-      }
-      rowMain.append(cells);
+      rowMain.append(buildDrumLane(track));
     } else if (track.kind === "beat") {
+      const totalSteps = timelineSteps();
       const lane = document.createElement("div");
       lane.className = "beat-lane";
-      lane.style.width = `${store.length * (CW + 2)}px`;
+      lane.style.width = `${totalSteps * STEP_W}px`;
       lane.title = "Перетащите сюда аудиофайл, чтобы добавить бит на таймлайн";
 
       const clip = document.createElement("div");
       clip.className = `beat-clip${track.loop ? " looped" : ""}`;
-      const visualStep = Math.min(track.startStep, Math.max(0, store.length - 1));
-      clip.style.left = `${2 + visualStep * (CW + 2)}px`;
-      clip.style.width = `${Math.max(3 * CW + 4, (store.length - visualStep) * (CW + 2) - 4)}px`;
+      const visualStep = Math.min(track.startStep, Math.max(0, totalSteps - 1));
+      clip.style.left = `${2 + visualStep * STEP_W}px`;
+      clip.style.width = `${Math.max(3 * CW + 4, (totalSteps - visualStep) * STEP_W - 4)}px`;
       clip.style.background = track.color;
-      clip.textContent = `▶ ${track.sampleName} · шаг ${track.startStep + 1}${track.loop ? " · цикл" : ""}`;
+      const clipLabel = document.createElement("span");
+      clipLabel.className = "beat-clip-label";
+      clipLabel.textContent = `▶ ${track.sampleName} · шаг ${track.startStep + 1}${track.loop ? " · цикл" : ""}`;
+      const loopBtn = document.createElement("button");
+      loopBtn.className = `mini beat-loop${track.loop ? " active" : ""}`;
+      loopBtn.textContent = "⟳";
+      loopBtn.title = track.loop
+        ? "Цикл включён: клик — выключить, бит доиграет до конца и оборвётся"
+        : "Цикл выключен: клик — зациклить бит";
+      loopBtn.addEventListener("click", (event) => {
+        event.stopPropagation();
+        store.setBeatLoop(track.id, !track.loop);
+      });
+      clip.append(clipLabel, loopBtn);
       clip.title =
         `Готовый бит «${track.name}» — старт с шага ${track.startStep + 1}` +
-        (track.loop ? ", зациклен" : "");
+        (track.loop ? ", зациклен" : ", без цикла");
       clip.addEventListener("click", () => store.select(track.id));
       lane.append(clip);
       rowMain.append(lane);
@@ -314,6 +568,7 @@ export function createArranger(engine: AudioEngine, options: ArrangerOptions = {
     } else {
       const hint = document.createElement("div");
       hint.className = "cells";
+      hint.style.width = `${timelineSteps() * STEP_W}px`;
       const label = document.createElement("div");
       label.className = "empty-hint";
       label.textContent =
@@ -338,107 +593,113 @@ export function createArranger(engine: AudioEngine, options: ArrangerOptions = {
       canvasWrap.style.background = "rgba(0,0,0,0.2)";
       canvasWrap.style.borderTop = "1px solid var(--line)";
 
-      const canvas = document.createElement("canvas");
-      canvas.width = store.length * (CW + 2);
-      canvas.height = 48;
-      canvas.style.display = "block";
-      canvas.style.cursor = "crosshair";
-
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return container;
-
+      const totalSteps = timelineSteps();
+      const totalWidth = totalSteps * STEP_W;
+      const patternWidth = store.length * STEP_W;
       const points = track.automation[editMode] || [];
-      const stepWidth = canvas.width / store.length;
 
-      function draw() {
-        if (!ctx) return;
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
+      const svgNS = "http://www.w3.org/2000/svg";
+      const svg = document.createElementNS(svgNS, "svg");
+      svg.setAttribute("width", String(totalWidth));
+      svg.setAttribute("height", "48");
+      svg.setAttribute("viewBox", `0 0 ${totalWidth} 48`);
+      svg.style.display = "block";
+      svg.style.pointerEvents = "none";
 
-        ctx.strokeStyle = "rgba(255,255,255,0.05)";
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        for (let i = 0; i <= store.length; i += 4) {
-          const x = i * stepWidth;
-          ctx.moveTo(x, 0);
-          ctx.lineTo(x, canvas.height);
+      // Точки автоматизации хранятся в пределах паттерна; рисуем их как повторяющийся SVG-паттерн.
+      const defs = document.createElementNS(svgNS, "defs");
+      const pattern = document.createElementNS(svgNS, "pattern");
+      const patternId = `auto-pattern-${track.id}-${editMode}`;
+      pattern.setAttribute("id", patternId);
+      pattern.setAttribute("width", String(patternWidth));
+      pattern.setAttribute("height", "48");
+      pattern.setAttribute("patternUnits", "userSpaceOnUse");
+
+      if (points.length > 0) {
+        const stepWidth = patternWidth / store.length;
+        const sorted = [...points].sort((a, b) => a.step - b.step);
+        const d: string[] = [];
+        if (sorted[0].step > 0) d.push(`M 0 ${48 - sorted[0].value * 48}`);
+        for (const p of sorted) d.push(`L ${p.step * stepWidth} ${48 - p.value * 48}`);
+        if (sorted[sorted.length - 1].step < store.length - 1) {
+          d.push(`L ${patternWidth} ${48 - sorted[sorted.length - 1].value * 48}`);
         }
-        ctx.stroke();
-
-        if (points.length === 0) return;
-
-        ctx.beginPath();
-        ctx.strokeStyle = track.color;
-        ctx.lineWidth = 2;
-
-        if (points[0].step > 0) {
-          const y = canvas.height - points[0].value * canvas.height;
-          ctx.moveTo(0, y);
-        }
-
-        for (const p of points) {
-          const x = p.step * stepWidth;
-          const y = canvas.height - p.value * canvas.height;
-          ctx.lineTo(x, y);
-        }
-
-        if (points[points.length - 1].step < store.length - 1) {
-          const y = canvas.height - points[points.length - 1].value * canvas.height;
-          ctx.lineTo(canvas.width, y);
-        }
-        ctx.stroke();
-
-        for (const p of points) {
-          const x = p.step * stepWidth;
-          const y = canvas.height - p.value * canvas.height;
-          ctx.beginPath();
-          ctx.arc(x, y, 4, 0, Math.PI * 2);
-          ctx.fillStyle = track.color;
-          ctx.fill();
-          ctx.strokeStyle = "#fff";
-          ctx.lineWidth = 1;
-          ctx.stroke();
+        const path = document.createElementNS(svgNS, "path");
+        path.setAttribute("d", d.join(" "));
+        path.setAttribute("fill", "none");
+        path.setAttribute("stroke", track.color);
+        path.setAttribute("stroke-width", "2");
+        pattern.append(path);
+        for (const p of sorted) {
+          const circle = document.createElementNS(svgNS, "circle");
+          circle.setAttribute("cx", String(p.step * stepWidth));
+          circle.setAttribute("cy", String(48 - p.value * 48));
+          circle.setAttribute("r", "4");
+          circle.setAttribute("fill", track.color);
+          circle.setAttribute("stroke", "#fff");
+          circle.setAttribute("stroke-width", "1");
+          pattern.append(circle);
         }
       }
-      draw();
+      defs.append(pattern);
+      svg.append(defs);
+
+      const rect = document.createElementNS(svgNS, "rect");
+      rect.setAttribute("width", String(totalWidth));
+      rect.setAttribute("height", "48");
+      rect.setAttribute("fill", `url(#${patternId})`);
+      svg.append(rect);
+
+      canvasWrap.style.width = `${totalWidth}px`;
+      canvasWrap.style.backgroundImage =
+        "repeating-linear-gradient(to right, rgba(255,255,255,0.05) 0 1px, transparent 1px " +
+        `${4 * STEP_W}px)`;
+      canvasWrap.style.cursor = "crosshair";
+
+      const baseStepAt = (x: number, rect: DOMRect): number => {
+        const step = Math.max(
+          0,
+          Math.min(totalSteps - 1, Math.round((x / rect.width) * totalSteps))
+        );
+        return step % store.length;
+      };
 
       let isDrawing = false;
-      canvas.onpointerdown = (e) => {
+      canvasWrap.addEventListener("pointerdown", (event) => {
         isDrawing = true;
-        const rect = canvas.getBoundingClientRect();
-        const x = e.clientX - rect.left;
-        const y = e.clientY - rect.top;
+        const rect = canvasWrap.getBoundingClientRect();
+        const x = event.clientX - rect.left;
+        const y = event.clientY - rect.top;
 
-        const step = Math.round((x / rect.width) * store.length);
-        let value = 1 - y / rect.height;
-        value = Math.max(0, Math.min(1, value));
+        const step = baseStepAt(x, rect);
+        const value = Math.max(0, Math.min(1, 1 - y / rect.height));
 
-        if (e.button === 2) {
+        if (event.button === 2) {
           store.removeAutomationPoint(track.id, editMode as AutomationParam, step);
         } else {
           store.addAutomationPoint(track.id, editMode as AutomationParam, step, value);
         }
-      };
+      });
 
-      canvas.onpointermove = (e) => {
+      canvasWrap.addEventListener("pointermove", (event) => {
         if (!isDrawing) return;
-        const rect = canvas.getBoundingClientRect();
-        const x = e.clientX - rect.left;
-        const y = e.clientY - rect.top;
-        const step = Math.round((x / rect.width) * store.length);
-        let value = 1 - y / rect.height;
-        value = Math.max(0, Math.min(1, value));
+        const rect = canvasWrap.getBoundingClientRect();
+        const x = event.clientX - rect.left;
+        const y = event.clientY - rect.top;
+        const step = baseStepAt(x, rect);
+        const value = Math.max(0, Math.min(1, 1 - y / rect.height));
         store.addAutomationPoint(track.id, editMode as AutomationParam, step, value);
-      };
+      });
 
-      canvas.onpointerup = () => {
+      canvasWrap.addEventListener("pointerup", () => {
         isDrawing = false;
-      };
-      canvas.onpointerleave = () => {
+      });
+      canvasWrap.addEventListener("pointerleave", () => {
         isDrawing = false;
-      };
-      canvas.oncontextmenu = (e) => e.preventDefault();
+      });
+      canvasWrap.addEventListener("contextmenu", (event) => event.preventDefault());
 
-      canvasWrap.append(canvas);
+      canvasWrap.append(svg);
       container.append(canvasWrap);
     }
 
@@ -448,7 +709,7 @@ export function createArranger(engine: AudioEngine, options: ArrangerOptions = {
   // --- Аудиодорожка: клипы с волной, перемещением, обрезкой и ножом ---
 
   function audioLaneWidth(track: AudioTrack): number {
-    let end = store.length;
+    let end = timelineSteps();
     for (const clip of track.clips) {
       end = Math.max(end, Math.ceil(clip.startStep + clip.lengthSteps));
     }
@@ -641,8 +902,10 @@ export function createArranger(engine: AudioEngine, options: ArrangerOptions = {
       playhead.classList.remove("live");
       return;
     }
+    const total = timelineSteps();
+    const visualStep = ((step % total) + total) % total;
     playhead.classList.add("live");
-    playhead.style.left = `${HEAD + 2 + step * (CW + 2)}px`;
+    playhead.style.left = `${HEAD + 2 + visualStep * STEP_W}px`;
   }
 
   window.addEventListener("keydown", (event) => {
@@ -679,8 +942,12 @@ export function createArranger(engine: AudioEngine, options: ArrangerOptions = {
       if (clientY < scrollRect.top || clientY > scrollRect.bottom) return null;
       const gridLeft = scrollRect.left - scroll.scrollLeft + HEAD + 2;
       if (clientX < gridLeft) return null;
-      const step = Math.floor((clientX - gridLeft) / (CW + 2));
-      return Math.max(0, Math.min(store.length - 1, step));
+      const step = Math.floor((clientX - gridLeft) / STEP_W);
+      return Math.max(0, Math.min(timelineSteps() - 1, step));
+    },
+    setSeekStep(step) {
+      seekStep = clampTimelineStep(step);
+      updateSeekLine();
     },
   };
 }
@@ -723,6 +990,30 @@ function computeClipLayers(clips: AudioClip[]): ClipLayout {
     }
   }
   return { layers, count: Math.max(1, layerIntervals.length) };
+}
+
+/** Рисует один повтор паттерна ударных для фоновой картинки дорожки. */
+function drumPatternBackground(track: DrumTrack, patternLength: number): string {
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, patternLength * STEP_W);
+  canvas.height = 26;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return "";
+  for (let step = 0; step < patternLength; step++) {
+    const x = step * STEP_W;
+    ctx.fillStyle = track.steps[step] ? track.color : "#212633";
+    ctx.fillRect(x, 0, CW, 26);
+    if (step % 4 === 0) {
+      ctx.strokeStyle = "rgba(255,255,255,0.08)";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x + 0.5, 0.5, CW - 1, 25);
+    }
+    if (step % 16 === 0) {
+      ctx.fillStyle = "rgba(255,255,255,0.16)";
+      ctx.fillRect(x, 0, 2, 26);
+    }
+  }
+  return canvas.toDataURL();
 }
 
 /** Рисует волну сэмпла клипа в видимом диапазоне [offsetSteps, offsetSteps + lengthSteps]. */

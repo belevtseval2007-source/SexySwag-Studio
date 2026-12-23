@@ -1,4 +1,4 @@
-// Окно VST3: скан плагинов, назначение на выбранную дорожку, параметры и пресеты.
+// Окно VST3/VST2: скан плагинов, назначение на выбранную дорожку, параметры и пресеты.
 import { store, type VstSlotTarget } from "../state";
 import { bridge } from "../bridge";
 import { exportVstPresetsJson, parseVstPresetsJson } from "../vst-preset-io";
@@ -37,11 +37,11 @@ export function createVstPanel(): VstPanel {
 
   const head = el("div", "vst-head");
   const title = el("div", "vst-title");
-  const titleMain = el("b", "", "VST3-плагины");
+  const titleMain = el("b", "", "VST-плагины");
   const titleSub = el(
     "span",
     "",
-    "Эффекты и инструменты (VST3) на дорожках · realtime-обработка и экспорт WAV"
+    "Эффекты и инструменты (VST3 и VST2) на дорожках · realtime-обработка и экспорт WAV"
   );
   title.append(titleMain, titleSub);
 
@@ -70,7 +70,7 @@ export function createVstPanel(): VstPanel {
   const body = el("div", "vst-body");
   const listPane = el("div", "vst-list-pane");
   const list = el("div", "vst-list");
-  const listHint = el("div", "vst-list-hint", "Сканирую стандартные папки VST3…");
+  const listHint = el("div", "vst-list-hint", "Сканирую стандартные папки VST3 и VST2…");
   listPane.append(list, listHint);
 
   const details = el("div", "vst-details");
@@ -78,7 +78,7 @@ export function createVstPanel(): VstPanel {
 
   const footer = el("div", "vst-footer");
   footer.textContent =
-    "VST3 — нативный код. Устанавливайте только доверенные плагины. " +
+    "VST3/VST2 — нативный код. Устанавливайте только доверенные плагины. " +
     "Эффекты обрабатывают сигнал дорожки, VSTi-инструменты озвучиваются из MIDI. " +
     "При воспроизведении плагин обрабатывает звук в реальном времени; параметры, программы и пресеты проекта применяются на лету.";
   modal.append(head, target, toolbar, body, footer);
@@ -244,7 +244,7 @@ export function createVstPanel(): VstPanel {
     reloadForTarget();
 
     if (!bridge()?.vst) {
-      status.textContent = "VST3-хостинг доступен только в Electron.";
+      status.textContent = "VST-хостинг доступен только в Electron.";
       return;
     }
     if (!scanned && !scanning) void scan();
@@ -315,13 +315,13 @@ export function createVstPanel(): VstPanel {
     const visible = plugins.filter((plugin) => matchesFilter(plugin, filter));
 
     if (!scanned && !scanning) {
-      listHint.textContent = "Нажмите «Сканировать», чтобы найти установленные VST3.";
+      listHint.textContent = "Нажмите «Сканировать», чтобы найти установленные VST3/VST2.";
       listHint.style.display = "block";
       return;
     }
 
     if (scanning) {
-      listHint.textContent = "Сканирую стандартные папки VST3…";
+      listHint.textContent = "Сканирую стандартные папки VST3 и VST2…";
       listHint.style.display = "block";
       return;
     }
@@ -329,7 +329,7 @@ export function createVstPanel(): VstPanel {
     if (visible.length === 0) {
       listHint.textContent =
         plugins.length === 0
-          ? "VST3-плагины не найдены. Укажите папку вручную."
+          ? "VST-плагины не найдены. Укажите папку вручную."
           : "Ничего не найдено по запросу.";
       listHint.style.display = "block";
       return;
@@ -349,12 +349,15 @@ export function createVstPanel(): VstPanel {
         [plugin.subCategories || plugin.category, plugin.path].filter(Boolean).join(" · ")
       );
       item.append(name, vendor, meta);
+      const formatLabel = plugin.format === "vst2" ? "VST2" : "VST3";
       const kind = plugin.hintedKind ?? "unknown";
-      if (kind === "instrument") {
-        item.append(el("small", "vst-kind", "Инструмент"));
-      } else if (kind === "unknown") {
-        item.append(el("small", "vst-kind", "Тип определится при назначении"));
-      }
+      const kindLabel =
+        kind === "instrument"
+          ? "Инструмент"
+          : kind === "unknown"
+            ? "Тип определится при назначении"
+            : "Эффект";
+      item.append(el("small", "vst-kind", `${formatLabel} · ${kindLabel}`));
       item.title = plugin.path;
       item.addEventListener("click", () => {
         selected = plugin;
@@ -384,7 +387,7 @@ export function createVstPanel(): VstPanel {
     }
 
     if (!isBus && !track) {
-      details.append(el("p", "vst-empty", "Выберите дорожку в арранжировке, затем откройте VST3."));
+      details.append(el("p", "vst-empty", "Выберите дорожку в арранжировке, затем откройте VST."));
       return;
     }
 
@@ -405,10 +408,15 @@ export function createVstPanel(): VstPanel {
 
     if (selected) {
       const info = el("div", "vst-info");
+      const selectedFormat = selected.format === "vst2" ? "VST2" : "VST3";
       info.append(
         el("h3", "", selected.name),
         el("div", "vst-info-line", selected.vendor || "Без вендора"),
-        el("div", "vst-info-line", selected.subCategories || selected.category || "VST3"),
+        el(
+          "div",
+          "vst-info-line",
+          `${selectedFormat} · ${selected.subCategories || selected.category || "плагин"}`
+        ),
         el("code", "vst-path", selected.path)
       );
       details.append(info);
@@ -424,7 +432,7 @@ export function createVstPanel(): VstPanel {
               el(
                 "span",
                 "vst-error",
-                `VST3-инструменты нельзя вставить на ${where} — только эффекты.`
+                `VST-инструменты нельзя вставить на ${where} — только эффекты.`
               )
             );
           } else {
@@ -619,6 +627,7 @@ export function createVstPanel(): VstPanel {
     // Если клиент выбрал «инструмент», доверяем выбору пользователя.
     const hinted = plugin.hintedKind === "unknown" ? undefined : plugin.hintedKind;
     const slot: VstSlot = {
+      format: plugin.format ?? "vst3",
       path: plugin.path,
       classId: plugin.classId,
       name: plugin.name,
@@ -732,7 +741,7 @@ export function createVstPanel(): VstPanel {
 
   async function updateProjectPresetFromSlot(preset: VstPreset, slot: VstSlot): Promise<void> {
     if (!sameSlotPlugin(slot, preset)) {
-      presetStatus = `Пресет создан для другого плагина (${preset.pluginName || "VST3"})`;
+      presetStatus = `Пресет создан для другого плагина (${preset.pluginName || "VST"})`;
       presetStatusKind = "error";
       renderDetails();
       return;
@@ -757,7 +766,7 @@ export function createVstPanel(): VstPanel {
   function applyProjectPreset(preset: VstPreset): void {
     const target = targetDescriptor();
     if (!target) {
-      presetStatus = "VST3-слот не найден";
+      presetStatus = "VST-слот не найден";
       presetStatusKind = "error";
       renderDetails();
       return;
@@ -906,7 +915,7 @@ export function createVstPanel(): VstPanel {
     renderDetails();
   }
 
-  /** Браузер собственных пресетов VST3, сохранённых в проекте. */
+  /** Браузер собственных VST-пресетов, сохранённых в проекте. */
   function renderProjectPresetSection(slot: VstSlot): HTMLElement {
     const wrap = el("div", "vst-presets");
     const head = el("div", "vst-params-head");
@@ -1041,7 +1050,7 @@ export function createVstPanel(): VstPanel {
           if (presetSort === "name") return a.name.localeCompare(b.name, "ru");
           if (presetSort === "plugin") {
             return (
-              (a.pluginName || "VST3").localeCompare(b.pluginName || "VST3", "ru") ||
+              (a.pluginName || "VST").localeCompare(b.pluginName || "VST", "ru") ||
               a.name.localeCompare(b.name, "ru")
             );
           }
@@ -1126,18 +1135,18 @@ export function createVstPanel(): VstPanel {
         apply.disabled = !compatible;
         apply.title = compatible
           ? `Применить пресет${meta.length ? ` (${meta.join(", ")})` : ""}`
-          : `Создан для другого плагина: ${preset.pluginName || "VST3"}`;
+          : `Создан для другого плагина: ${preset.pluginName || "VST"}`;
         apply.addEventListener("click", () => applyProjectPreset(preset));
         row.append(apply);
         if (!presetOnlyCurrent) {
-          row.append(el("span", "vst-preset-plugin", preset.pluginName || "VST3"));
+          row.append(el("span", "vst-preset-plugin", preset.pluginName || "VST"));
         }
 
         const update = el("button", "mini vst-preset-update", "⟳");
         update.disabled = !compatible || presetSaving;
         update.title = compatible
           ? "Обновить пресет из текущего слота (параметры, программа и состояние)"
-          : `Создан для другого плагина: ${preset.pluginName || "VST3"}`;
+          : `Создан для другого плагина: ${preset.pluginName || "VST"}`;
         update.setAttribute("aria-label", `Обновить пресет ${preset.name} из текущего слота`);
         update.addEventListener("click", () => void updateProjectPresetFromSlot(preset, slot));
         row.append(update);
@@ -1257,6 +1266,7 @@ export function createVstPanel(): VstPanel {
 
 function pluginFromSlot(slot: VstSlot): VstPluginInfo {
   return {
+    format: slot.format,
     path: slot.path,
     name: slot.name,
     vendor: slot.vendor,
@@ -1269,6 +1279,7 @@ function pluginFromSlot(slot: VstSlot): VstPluginInfo {
 
 function samePlugin(a: VstPluginInfo, b: VstPluginInfo): boolean {
   return (
+    (a.format ?? "vst3") === (b.format ?? "vst3") &&
     a.path.toLowerCase() === b.path.toLowerCase() &&
     a.classId.toLowerCase() === b.classId.toLowerCase()
   );
@@ -1279,10 +1290,11 @@ function slotKey(slot: VstSlot): string {
 }
 
 function sameSlotPlugin(
-  slot: Pick<VstSlot, "path" | "classId">,
-  preset: Pick<VstPreset, "path" | "classId">
+  slot: Pick<VstSlot, "path" | "classId"> & { format?: string },
+  preset: Pick<VstPreset, "path" | "classId"> & { format?: string }
 ): boolean {
   return (
+    (slot.format ?? "vst3") === (preset.format ?? "vst3") &&
     slot.path.toLowerCase() === preset.path.toLowerCase() &&
     slot.classId.toLowerCase() === preset.classId.toLowerCase()
   );

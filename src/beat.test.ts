@@ -107,7 +107,7 @@ describe("готовый бит", () => {
         tracks: Array<{ id: string; kind: string; loop?: boolean; startStep?: number }>;
       }>;
     };
-    expect(raw.schemaVersion).toBe(12);
+    expect(raw.schemaVersion).toBe(13);
     expect(raw.samples[sampleId]).toBe(base64);
     expect(raw.patterns[0]?.tracks.find((track) => track.id === id)).toMatchObject({
       kind: "beat",
@@ -226,6 +226,57 @@ describe("готовый бит", () => {
     looped.stop();
   });
 
+  it("управляет циклом источника на лету и сообщает об окончании", async () => {
+    const { makeBeatTrack } = await import("./types");
+    const { startBeatTrack } = await import("./audio/schedule");
+
+    const gainNode = { gain: { value: 1 }, connect: vi.fn(), disconnect: vi.fn() };
+    const source = {
+      buffer: null as AudioBuffer | null,
+      loop: false,
+      connect: vi.fn(),
+      disconnect: vi.fn(),
+      start: vi.fn(),
+      stop: vi.fn(),
+      onended: null as (() => void) | null,
+    };
+    const ctx = {
+      createGain: () => gainNode,
+      createStereoPanner: () => ({ pan: { value: 0 }, connect: vi.fn(), disconnect: vi.fn() }),
+      createBufferSource: () => source,
+    } as unknown as BaseAudioContext;
+    const buffer = { duration: 5 } as AudioBuffer;
+    const track = makeBeatTrack("Бит", "#7c5cff", "s1", "beat.mp3", true);
+
+    const playback = startBeatTrack(ctx, {} as AudioNode, buffer, track, 0);
+    expect(source.loop).toBe(true);
+    expect(playback.ended).toBe(false);
+
+    playback.setLoop(false);
+    expect(source.loop).toBe(false);
+    playback.setLoop(true);
+    expect(source.loop).toBe(true);
+
+    source.onended?.();
+    expect(playback.ended).toBe(true);
+  });
+
+  it("одиночное прослушивание: включается и выключается кнопкой", async () => {
+    const { Store } = await import("./state");
+
+    const store = new Store();
+    const track = store.tracks[0]!;
+    expect(store.auditionTrackId).toBeNull();
+    store.toggleAudition(track.id);
+    expect(store.auditionTrackId).toBe(track.id);
+    store.toggleAudition(track.id);
+    expect(store.auditionTrackId).toBeNull();
+
+    store.toggleAudition(track.id);
+    store.removeTrack(track.id);
+    expect(store.auditionTrackId).toBeNull();
+  });
+
   it("не запускает бит по шагам внутри scheduleStep", async () => {
     const { makeBeatTrack } = await import("./types");
     const { scheduleStep } = await import("./audio/schedule");
@@ -265,7 +316,7 @@ describe("готовый бит", () => {
       schemaVersion: number;
       name: string;
     };
-    expect(migrated.schemaVersion).toBe(12);
+    expect(migrated.schemaVersion).toBe(13);
     expect(migrated.name).toBe("Старый");
 
     const migrated8 = migrateProject({
@@ -291,7 +342,7 @@ describe("готовый бит", () => {
       schemaVersion: number;
       patterns: Array<{ tracks: Array<{ id: string; startStep?: number }> }>;
     };
-    expect(migrated8.schemaVersion).toBe(12);
+    expect(migrated8.schemaVersion).toBe(13);
     const tracks = migrated8.patterns[0]?.tracks ?? [];
     expect(tracks.find((track) => track.id === "b1")?.startStep).toBe(0);
     expect(tracks.find((track) => track.id === "b2")?.startStep).toBe(8);

@@ -15,6 +15,7 @@ import {
   stepDuration,
   STEPS_PER_BEAT,
   startBeatTrack,
+  startAudioClipsAtSeek,
   isAudible,
   getAutomatedValue,
   type BeatPlayback,
@@ -32,6 +33,7 @@ import {
 } from "./vst-stream";
 import { bridge } from "../bridge";
 import { clampVstBufferBlocks, getSettings } from "../settings";
+import { clampTimelineStep } from "../timeline";
 
 /** Интервал таймера планирования, мс. */
 const LOOKAHEAD_MS = 25;
@@ -105,6 +107,7 @@ interface LiveBeatEntry {
   handle: BeatPlayback;
   volume: number;
   pan: number;
+  loop: boolean;
 }
 
 /** Управление предзапуском записи (count-in). */
@@ -117,8 +120,11 @@ export interface CountInHandle {
 export class AudioEngine {
   playing = false;
   metronome = false;
-  /** Вызывается при смене шага для подсветки; -1 означает «остановка». */
-  onStep: ((step: number) => void) | null = null;
+  /**
+   * Вызывается при смене шага для подсветки; -1 означает «остановка».
+   * step — абсолютная позиция таймлайна, patternStep — шаг внутри паттерна.
+   */
+  onStep: ((step: number, patternStep?: number) => void) | null = null;
   /** Вызывается после остановки транспорта (в т.ч. кнопкой «Стоп»/пробелом). */
   onStop: (() => void) | null = null;
 
@@ -135,10 +141,13 @@ export class AudioEngine {
 
   private timer: ReturnType<typeof setInterval> | null = null;
   private raf = 0;
-  private queue: { step: number; time: number }[] = [];
+  private queue: { step: number; patternStep: number; time: number }[] = [];
   private step = 0;
   private nextTime = 0;
+  /** Последняя отрисованная позиция таймлайна (абсолютный шаг). */
   private drawnStep = -1;
+  /** Последняя отрисованная позиция внутри паттерна. */
+  private drawnPatternStep = -1;
 
   // Realtime VST3: постоянные потоки дорожек и сериализация синхронизации.
   private startToken = 0;
@@ -156,12 +165,20 @@ export class AudioEngine {
   private groupEntries = new Map<string, LiveGroupEntry>();
   /** Запущенные дорожки готового бита. */
   private beatEntries = new Map<string, LiveBeatEntry>();
-  /** Активные источники аудиоклипов (вокал) — останавливаются вместе с транспортом. */
-  private liveClipStops = new Set<() => void>();
-  /** Время AudioContext, соответствующее нулевому шагу транспорта. */
-  private beatTimelineStart = 0;
+  /** Активные источники аудиоклипов (вокал) и их дорожки — останавливаются с транспортом. */
+  private liveClipStops = new Map<() => void, string>();
+  /** Время AudioContext, соответствующее нулевому шагу таймлайна. */
+  private timelineOrigin = 0;
+  /** Время AudioContext, когда транспорт реально стартовал (для записи). */
+  private playbackStartTime = 0;
+  /** Позиция на таймлайне (в шагах), с которой стартует воспроизведение. */
+  private seekStep = 0;
+  /** Позиция на таймлайне в момент последней остановки. */
+  private lastStopStep = 0;
   /** Биты, которые уже закончились до добавления/изменения в live-режиме. */
   private skippedBeats = new Set<string>();
+  /** Дорожка, которую сейчас слушают отдельно (null — обычное воспроизведение микса). */
+  private auditionTrackId: string | null = null;
 
   constructor(getProject: () => Project) {
     this.getProject = getProject;
@@ -284,16 +301,26 @@ export class AudioEngine {
     await this.syncVstStreams(true);
     if (token !== this.startToken) return;
 
-    this.step = 0;
+    const project = this.getProject();
+    const sd = stepDuration(project.bpm);
+    const seek = clampTimelineStep(this.seekStep);
+    const startTime = ctx.currentTime + 0.08;
+    const firstStep = Math.ceil(seek - 1e-6);
+    const delay = Math.max(0, (firstStep - seek) * sd);
+
+    this.step = firstStep;
     this.queue = [];
     this.drawnStep = -1;
-    this.nextTime = ctx.currentTime + 0.08;
-    this.beatTimelineStart = this.nextTime;
+    this.drawnPatternStep = -1;
+    this.nextTime = startTime + delay;
+    this.playbackStartTime = startTime;
+    this.timelineOrigin = startTime - seek * sd;
     this.skippedBeats.clear();
     this.playing = true;
     this.setVstActive(true);
     this.updateMasterRouting();
-    this.startBeatEntries(this.getProject(), this.nextTime);
+    this.startBeatEntries(project, startTime);
+    this.launchAudioClipsAtSeek(project, seek, startTime);
 
     this.timer = setInterval(() => this.tick(), LOOKAHEAD_MS);
     const loop = () => {
@@ -304,6 +331,7 @@ export class AudioEngine {
   }
 
   stop(): void {
+    if (this.playing && this.ctx) this.lastStopStep = this.positionStep;
     this.startToken += 1;
     this.playing = false;
     this.stopLiveClips();
@@ -317,19 +345,81 @@ export class AudioEngine {
     cancelAnimationFrame(this.raf);
     this.queue = [];
     this.drawnStep = -1;
+    this.drawnPatternStep = -1;
     this.skippedBeats.clear();
     this.onStep?.(-1);
     this.onStop?.();
   }
 
-  /** Время AudioContext, с которого начинается нулевой шаг транспорта. */
+  /** Время AudioContext, когда транспорт реально стартовал (для записи). */
   get transportStartTime(): number {
-    return this.beatTimelineStart;
+    return this.playbackStartTime;
+  }
+
+  /** Стартовая позиция таймлайна в шагах (ползунок перемотки). */
+  get startPositionStep(): number {
+    return this.seekStep;
+  }
+
+  /** Текущая позиция таймлайна в шагах (во время игры — по часам AudioContext). */
+  get positionStep(): number {
+    if (!this.playing || !this.ctx) return this.seekStep;
+    const sd = stepDuration(this.getProject().bpm);
+    return Math.max(0, (this.ctx.currentTime - this.timelineOrigin) / sd);
+  }
+
+  /** Позиция таймлайна в момент последней остановки. */
+  get stoppedAtStep(): number {
+    return this.lastStopStep;
+  }
+
+  /** Задаёт стартовую позицию (без перезапуска; для перемотки во время игры — seek). */
+  setStartPositionStep(step: number): void {
+    this.seekStep = clampTimelineStep(step);
+  }
+
+  /** Перематывает транспорт: если играет — перезапускает с новой позиции. */
+  async seek(step: number): Promise<void> {
+    this.seekStep = clampTimelineStep(step);
+    if (!this.playing) return;
+
+    this.startToken += 1;
+    this.playing = false;
+    this.stopLiveClips();
+    this.stopBeatEntries();
+    this.setVstActive(false);
+    this.updateMasterRouting();
+    if (this.timer !== null) {
+      clearInterval(this.timer);
+      this.timer = null;
+    }
+    cancelAnimationFrame(this.raf);
+    this.queue = [];
+    this.drawnStep = -1;
+    this.drawnPatternStep = -1;
+    await this.start();
   }
 
   toggle(): void {
     if (this.playing) this.stop();
     else void this.start();
+  }
+
+  /** Включает/выключает одиночное прослушивание дорожки (слышна только она). */
+  setAudition(trackId: string | null): void {
+    if (this.auditionTrackId === trackId) return;
+    this.auditionTrackId = trackId;
+    // Уже звучащие клипы других дорожек (например, запись голоса) глушим сразу,
+    // не дожидаясь их естественного конца.
+    this.stopLiveClips(trackId);
+  }
+
+  /** Слышимость с учётом одиночного прослушивания; если дорожки нет в паттерне — обычная. */
+  private isTrackAudible(track: Track, tracks: Track[]): boolean {
+    if (this.auditionTrackId && tracks.some((item) => item.id === this.auditionTrackId)) {
+      return track.id === this.auditionTrackId;
+    }
+    return isAudible(track, tracks);
   }
 
   // -------------------------------------------------------------------------
@@ -369,11 +459,11 @@ export class AudioEngine {
     return this.vstSyncPromise;
   }
 
-  private stopLiveClips(): void {
+  private stopLiveClips(keepTrackId: string | null = null): void {
     if (this.liveClipStops.size === 0) return;
-    const stops = [...this.liveClipStops];
-    this.liveClipStops.clear();
-    for (const stop of stops) {
+    for (const [stop, trackId] of [...this.liveClipStops]) {
+      if (keepTrackId && trackId === keepTrackId) continue;
+      this.liveClipStops.delete(stop);
       try {
         stop();
       } catch {
@@ -403,14 +493,10 @@ export class AudioEngine {
 
   private collectLiveVstTracks(project: Project): Map<string, { track: Track; slot: VstSlot }> {
     const result = new Map<string, { track: Track; slot: VstSlot }>();
-    const patternIds = new Set<string>([project.activePatternId]);
-    const scene =
-      project.scenes.find((sceneItem) => sceneItem.id === project.activeSceneId) ||
-      project.scenes[0];
-    if (scene) for (const id of scene.sequence) patternIds.add(id);
-
+    // Живой VST-поток держать у всех дорожек всех паттернов проекта,
+    // а не только у активного паттерна и сцены — звук плагинов должен
+    // появляться и при написании трека, а не только при прогоне.
     for (const pattern of project.patterns) {
-      if (!patternIds.has(pattern.id)) continue;
       for (const track of pattern.tracks) {
         if (track.vst && track.vst.enabled && track.vst.path) {
           result.set(track.id, { track, slot: track.vst });
@@ -506,6 +592,7 @@ export class AudioEngine {
         const { ctx } = this.ensure();
         const runtime = await createVstStream(ctx, slot, mode, {
           latencyBlocks: bufferBlocks,
+          bpm: project.bpm,
           onError: (message) => console.warn(`[vst-stream] ${slot.name}: ${message}`),
         });
 
@@ -606,6 +693,7 @@ export class AudioEngine {
       const { ctx } = this.ensure();
       const runtime = await createVstStream(ctx, slot, "effect", {
         latencyBlocks: bufferBlocks,
+        bpm: this.getProject().bpm,
         onError: (message) => console.warn(`[vst-stream] master: ${message}`),
       });
 
@@ -914,6 +1002,7 @@ export class AudioEngine {
         const { ctx } = this.ensure();
         const runtime = await createVstStream(ctx, slot, "effect", {
           latencyBlocks: bufferBlocks,
+          bpm: this.getProject().bpm,
           onError: (message) => console.warn(`[vst-stream] group ${group.name}: ${message}`),
         });
 
@@ -1065,8 +1154,13 @@ export class AudioEngine {
       }
     }
     const hooks: LiveScheduleHooks = { vstTargets, groupTargets, vstInstruments };
-    hooks.onAudioClipStarted = (stop) => {
-      this.liveClipStops.add(stop);
+    hooks.isAudible = (track, tracks) => this.isTrackAudible(track, tracks);
+    hooks.onAudioClipStarted = (stop, trackId) => {
+      if (this.auditionTrackId && trackId !== this.auditionTrackId) {
+        stop();
+        return () => undefined;
+      }
+      this.liveClipStops.set(stop, trackId);
       return () => {
         this.liveClipStops.delete(stop);
       };
@@ -1120,7 +1214,16 @@ export class AudioEngine {
       track.vst && track.vst.enabled && track.vst.path
         ? `${vstSlotKey(track.vst)}|${track.vst.kind ?? "effect"}|${track.vst.state || ""}`
         : "";
-    return `${track.sampleId}|${track.loop ? 1 : 0}|${track.startStep}|${track.groupId ?? ""}|${vst}`;
+    return `${track.sampleId}|${track.startStep}|${track.groupId ?? ""}|${vst}`;
+  }
+
+  private automationStep(): number {
+    if (this.drawnPatternStep >= 0) return this.drawnPatternStep;
+    const project = this.getProject();
+    const pattern =
+      project.patterns.find((item) => item.id === project.activePatternId) || project.patterns[0];
+    const length = pattern?.length || 16;
+    return Math.floor(this.positionStep) % length;
   }
 
   private applyBeatControls(
@@ -1130,7 +1233,7 @@ export class AudioEngine {
     at: number,
     immediate = false
   ): void {
-    const step = this.drawnStep >= 0 ? this.drawnStep : 0;
+    const step = this.automationStep();
     const autoVol = getAutomatedValue(track.automation?.volume, step, track.volume);
     const panNorm = getAutomatedValue(track.automation?.pan, step, (track.pan + 1) / 2);
     const targetVol = audible ? Math.min(1, Math.max(0, autoVol)) : 0;
@@ -1177,9 +1280,32 @@ export class AudioEngine {
       handle,
       volume: track.mute ? 0 : track.volume,
       pan: track.pan,
+      loop: track.loop,
     };
     this.applyBeatControls(entry, track, audible, ctx.currentTime, true);
     return entry;
+  }
+
+  /**
+   * Определяет момент старта и смещение внутри сэмпла бита относительно
+   * текущей позиции таймлайна. null — нецикличный бит уже закончился.
+   */
+  private resolveBeatStart(
+    track: BeatTrack,
+    now: number
+  ): { at: number; offsetSeconds: number } | null {
+    const sd = stepDuration(this.getProject().bpm);
+    const timelineStart = this.timelineOrigin + track.startStep * sd;
+    if (timelineStart >= now) return { at: timelineStart, offsetSeconds: 0 };
+    const buffer = getBuffer(track.sampleId);
+    const elapsed = now - timelineStart;
+    if (track.loop && buffer && buffer.duration > 0) {
+      return { at: now, offsetSeconds: elapsed % buffer.duration };
+    }
+    if (buffer && elapsed < buffer.duration) {
+      return { at: now, offsetSeconds: elapsed };
+    }
+    return null;
   }
 
   /** Запускает все биты активного паттерна на старте воспроизведения. */
@@ -1189,12 +1315,41 @@ export class AudioEngine {
     if (beats.length === 0) return;
     const buses = { reverbBus: this.reverbBus!, delayBus: this.delayBus! };
     const live = this.buildLiveHooks(project);
-    const sd = stepDuration(project.bpm);
     for (const track of beats) {
-      const startAt = at + track.startStep * sd;
-      const entry = this.createBeatEntry(track, isAudible(track, tracks), startAt, live, buses);
+      const resolved = this.resolveBeatStart(track, at);
+      if (!resolved) {
+        this.skippedBeats.add(`${track.id}|${this.beatKey(track)}|0`);
+        continue;
+      }
+      const entry = this.createBeatEntry(
+        track,
+        this.isTrackAudible(track, tracks),
+        resolved.at,
+        live,
+        buses,
+        resolved.offsetSeconds
+      );
       if (entry) this.beatEntries.set(track.id, entry);
     }
+  }
+
+  /** Запускает аудиоклипы, звучащие в точке перемотки. */
+  private launchAudioClipsAtSeek(project: Project, seekStep: number, startTime: number): void {
+    const pattern =
+      project.patterns.find((item) => item.id === project.activePatternId) || project.patterns[0];
+    if (!pattern || !this.ctx || !this.master || !this.reverbBus || !this.delayBus) return;
+    const live = this.buildLiveHooks(project);
+    startAudioClipsAtSeek(
+      this.ctx,
+      this.master,
+      project,
+      pattern,
+      seekStep,
+      startTime,
+      this.reverbBus,
+      this.delayBus,
+      live
+    );
   }
 
   private stopBeatEntries(): void {
@@ -1224,45 +1379,45 @@ export class AudioEngine {
     const buses = { reverbBus: this.reverbBus!, delayBus: this.delayBus! };
     const live = this.buildLiveHooks(project);
     const now = ctx.currentTime;
-    const sd = stepDuration(project.bpm);
     for (const [trackId, track] of desired) {
       let entry = this.beatEntries.get(trackId);
+      if (entry) {
+        // Дорожка могла сменить цикл на лету: выключение цикла даёт биту
+        // доиграть текущий проход до конца файла и остановиться.
+        if (entry.loop !== track.loop) {
+          entry.handle.setLoop(track.loop);
+          entry.loop = track.loop;
+        }
+        if (entry.handle.ended) {
+          this.beatEntries.delete(trackId);
+          if (!track.loop) this.skippedBeats.add(`${trackId}|${entry.key}|0`);
+          entry = undefined;
+        }
+      }
       if (!entry) {
         const key = this.beatKey(track);
-        const skippedKey = `${trackId}|${key}`;
+        const skippedKey = `${trackId}|${key}|${track.loop ? 1 : 0}`;
         if (this.skippedBeats.has(skippedKey)) continue;
 
-        const timelineStart = this.beatTimelineStart + track.startStep * sd;
-        let startAt = timelineStart;
-        let offsetSeconds = 0;
-        if (timelineStart < now) {
-          const buffer = getBuffer(track.sampleId);
-          const elapsed = now - timelineStart;
-          if (track.loop && buffer && buffer.duration > 0) {
-            startAt = now + 0.02;
-            offsetSeconds = elapsed % buffer.duration;
-          } else if (buffer && elapsed < buffer.duration) {
-            startAt = now + 0.02;
-            offsetSeconds = elapsed;
-          } else {
-            this.skippedBeats.add(skippedKey);
-            continue;
-          }
+        const resolved = this.resolveBeatStart(track, now + 0.02);
+        if (!resolved) {
+          this.skippedBeats.add(skippedKey);
+          continue;
         }
 
         const created = this.createBeatEntry(
           track,
-          isAudible(track, tracks),
-          startAt,
+          this.isTrackAudible(track, tracks),
+          resolved.at,
           live,
           buses,
-          offsetSeconds
+          resolved.offsetSeconds
         );
         if (!created) continue;
         entry = created;
         this.beatEntries.set(trackId, entry);
       }
-      this.applyBeatControls(entry, track, isAudible(track, tracks), now);
+      this.applyBeatControls(entry, track, this.isTrackAudible(track, tracks), now);
     }
   }
 
@@ -1286,12 +1441,14 @@ export class AudioEngine {
     const live = this.buildLiveHooks(project);
 
     while (this.nextTime < horizon) {
-      const currentSeqIndex = Math.floor(this.step / firstPatternLength) % sequence.length;
+      // Шагаем по позиции таймлайна от начала (с учётом перемотки и длины сцены).
+      const position = this.step >= 0 ? this.step : 0;
+      const currentSeqIndex = Math.floor(position / firstPatternLength) % sequence.length;
       const currentPatternId = sequence[currentSeqIndex];
       const currentPattern =
         project.patterns.find((p) => p.id === currentPatternId) || project.patterns[0]!;
 
-      const scheduledStep = this.step % currentPattern.length;
+      const scheduledStep = position % currentPattern.length;
 
       const swing = scheduleStep(
         this.ctx,
@@ -1304,10 +1461,14 @@ export class AudioEngine {
         buses.reverbBus,
         buses.delayBus,
         live,
-        this.step
+        position
       );
 
-      this.queue.push({ step: scheduledStep, time: this.nextTime + swing });
+      this.queue.push({
+        step: position,
+        patternStep: scheduledStep,
+        time: this.nextTime + swing,
+      });
       this.nextTime += sd;
       this.step += 1;
     }
@@ -1319,14 +1480,18 @@ export class AudioEngine {
     if (!this.ctx || this.queue.length === 0) return;
     const now = this.ctx.currentTime;
     let current = -1;
+    let patternStep = -1;
     while (this.queue.length > 0 && (this.queue[0] as { time: number }).time <= now) {
-      current = (this.queue[0] as { step: number }).step;
-      this.queue.shift();
+      const item = this.queue.shift() as { step: number; patternStep: number; time: number };
+      current = item.step;
+      patternStep = item.patternStep;
     }
-    if (current !== -1 && current !== this.drawnStep) {
-      this.drawnStep = current;
-      this.onStep?.(current);
-    }
+    if (current === -1 || current === this.drawnStep) return;
+    this.drawnStep = current;
+    this.drawnPatternStep = patternStep;
+    // Наружу отдаём абсолютную позицию таймлайна: ползунок и воспроизведение
+    // используют одну систему координат.
+    this.onStep?.(current, patternStep);
   }
 
   previewDrum(voice: DrumVoice): void {

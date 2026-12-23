@@ -37,6 +37,7 @@ describe("библиотека VST-пресетов проекта", () => {
     if (!track) throw new Error("нет выбранной дорожки");
 
     store.setTrackVst(track.id, {
+      format: "vst3" as const,
       path: "C:\\Program Files\\Common Files\\VST3\\Delay.vst3",
       classId: "DELAY-1",
       name: "Delay",
@@ -88,6 +89,7 @@ describe("библиотека VST-пресетов проекта", () => {
     if (!track || !other || track.id === other.id) throw new Error("нет двух дорожек");
 
     const baseSlot = {
+      format: "vst3" as const,
       path: "C:\\VST\\Synth.vst3",
       classId: "SYNTH-1",
       name: "Synth",
@@ -127,6 +129,7 @@ describe("библиотека VST-пресетов проекта", () => {
     const track = store.selectedTrack;
     if (!track) throw new Error("нет выбранной дорожки");
     store.setTrackVst(track.id, {
+      format: "vst3" as const,
       path: "C:\\VST\\Reverb.vst3",
       classId: "REV-1",
       name: "Reverb",
@@ -166,6 +169,7 @@ describe("библиотека VST-пресетов проекта", () => {
     const track = store.selectedTrack;
     if (!track) throw new Error("нет выбранной дорожки");
     store.setTrackVst(track.id, {
+      format: "vst3" as const,
       path: "C:\\VST\\Chorus.vst3",
       classId: "CHO-1",
       name: "Chorus",
@@ -202,17 +206,17 @@ describe("библиотека VST-пресетов проекта", () => {
     expect(store.vstPresetById(original.id)?.name).toBe("Хорус");
   });
 
-  it("сохраняет библиотеку в проекте и мигрирует схему v10 → v12", async () => {
+  it("сохраняет библиотеку в проекте и мигрирует схему v10 → v13", async () => {
     const { Store } = await import("./state");
     const { parseProject } = await import("./schemas");
     const { CURRENT_SCHEMA_VERSION, migrateProject } = await import("./migrations");
 
-    expect(CURRENT_SCHEMA_VERSION).toBe(12);
+    expect(CURRENT_SCHEMA_VERSION).toBe(13);
     const migrated = migrateProject({ schemaVersion: 10 }) as {
       schemaVersion: number;
       vstPresets: unknown[];
     };
-    expect(migrated.schemaVersion).toBe(12);
+    expect(migrated.schemaVersion).toBe(13);
     expect(migrated.vstPresets).toEqual([]);
 
     const migrated11 = migrateProject({
@@ -220,15 +224,51 @@ describe("библиотека VST-пресетов проекта", () => {
       vstPresets: [
         { id: "p1", name: "Старый", path: "C:\\VST\\A.vst3", classId: "A", params: {}, state: "" },
       ],
-    }) as { schemaVersion: number; vstPresets: Array<{ favorite: boolean }> };
-    expect(migrated11.schemaVersion).toBe(12);
+    }) as { schemaVersion: number; vstPresets: Array<{ favorite: boolean; format: string }> };
+    expect(migrated11.schemaVersion).toBe(13);
     expect(migrated11.vstPresets[0]?.favorite).toBe(false);
+    expect(migrated11.vstPresets[0]?.format).toBe("vst3");
+
+    const migrated12 = migrateProject({
+      schemaVersion: 12,
+      masterVst: { path: "C:\\VST\\Master.vst3", classId: "M", name: "Master" },
+      groups: [{ id: "g1", name: "Группа", vst: { path: "C:\\VST\\Group.vst3", classId: "G" } }],
+      patterns: [
+        {
+          id: "p1",
+          tracks: [
+            {
+              id: "t1",
+              kind: "instrument",
+              name: "Синт",
+              vst: { path: "C:\\VST\\Track.vst3", classId: "T", name: "Track" },
+            },
+          ],
+        },
+      ],
+      vstPresets: [
+        { id: "pr1", name: "Пресет", path: "C:\\VST\\Track.vst3", classId: "T", favorite: true },
+      ],
+    }) as {
+      schemaVersion: number;
+      masterVst: { format: string };
+      groups: Array<{ vst: { format: string } }>;
+      patterns: Array<{ tracks: Array<{ vst: { format: string } }> }>;
+      vstPresets: Array<{ format: string; favorite: boolean }>;
+    };
+    expect(migrated12.schemaVersion).toBe(13);
+    expect(migrated12.masterVst.format).toBe("vst3");
+    expect(migrated12.groups[0]?.vst.format).toBe("vst3");
+    expect(migrated12.patterns[0]?.tracks[0]?.vst.format).toBe("vst3");
+    expect(migrated12.vstPresets[0]?.format).toBe("vst3");
+    expect(migrated12.vstPresets[0]?.favorite).toBe(true);
 
     const store = new Store();
     store.addInstrumentTrack();
     const track = store.selectedTrack;
     if (!track) throw new Error("нет выбранной дорожки");
     store.setTrackVst(track.id, {
+      format: "vst3" as const,
       path: "C:\\VST\\Eq.vst3",
       classId: "EQ-1",
       name: "EQ",
@@ -258,6 +298,7 @@ describe("библиотека VST-пресетов проекта", () => {
     const track = store.selectedTrack;
     if (!track) throw new Error("нет выбранной дорожки");
     store.setTrackVst(track.id, {
+      format: "vst3" as const,
       path: "C:\\VST\\Comp.vst3",
       classId: "COMP-1",
       name: "Comp",
@@ -309,6 +350,7 @@ describe("библиотека VST-пресетов проекта", () => {
     const { exportVstPresetsJson, parseVstPresetsJson } = await import("./vst-preset-io");
 
     const slot = {
+      format: "vst3" as const,
       path: "C:\\VST\\Delay.vst3",
       classId: "DELAY-1",
       name: "Delay",
@@ -372,6 +414,44 @@ describe("библиотека VST-пресетов проекта", () => {
     expect(target.project.vstPresets).toHaveLength(2);
   });
 
+  it("различает VST2 и VST3 при сохранении и применении пресета", async () => {
+    const { Store } = await import("./state");
+    const store = new Store();
+    store.addInstrumentTrack();
+    const first = store.selectedTrack;
+    store.addInstrumentTrack();
+    const second = store.selectedTrack;
+    if (!first || !second) throw new Error("нет двух дорожек");
+
+    const slot = {
+      format: "vst2" as const,
+      path: "C:\\VST\\Old.dll",
+      classId: "VST2-1234ABCD",
+      name: "Old",
+      vendor: "",
+      category: "Effect",
+      subCategories: "Fx",
+      enabled: true,
+      kind: "effect" as const,
+      program: null,
+      params: { "0": 0.5 },
+      state: "STATE",
+    };
+    store.setTrackVst(first.id, slot);
+    const preset = store.saveVstPreset("Старый VST2", first.vst!);
+    if (!preset) throw new Error("пресет не создан");
+    expect(preset.format).toBe("vst2");
+
+    store.setTrackVst(second.id, { ...slot, format: "vst3" });
+    store.setTrackVstParam(second.id, "0", 0.1);
+    expect(store.applyVstPreset(preset.id, { trackId: second.id })).toContain("другого плагина");
+    expect(second.vst?.params["0"]).toBe(0.1);
+
+    store.setTrackVstParam(first.id, "0", 0.1);
+    expect(store.applyVstPreset(preset.id, { trackId: first.id })).toBeNull();
+    expect(first.vst?.params["0"]).toBe(0.5);
+  });
+
   it("при импорте пропускает битые записи и генерирует id", async () => {
     const { parseVstPresetsJson } = await import("./vst-preset-io");
     const parsed = parseVstPresetsJson(
@@ -380,6 +460,7 @@ describe("библиотека VST-пресетов проекта", () => {
         presets: [
           {
             name: "Без id",
+            format: "vst3" as const,
             path: "C:\\VST\\A.vst3",
             classId: "A",
             params: { "1": 0.5 },
@@ -396,6 +477,7 @@ describe("библиотека VST-пресетов проекта", () => {
     expect(parsed.presets[0]?.id).toBeTruthy();
     expect(parsed.presets[0]?.name).toBe("Без id");
     expect(parsed.presets[0]?.pluginName).toBe("VST3");
+    expect(parsed.presets[0]?.format).toBe("vst3");
     expect(parsed.presets[0]?.favorite).toBe(false);
 
     expect(parseVstPresetsJson("{")).toMatchObject({

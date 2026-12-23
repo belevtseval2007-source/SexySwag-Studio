@@ -1,6 +1,6 @@
 {
   "name": "sexyswag-studio",
-  "version": "0.6.0",
+  "version": "0.7.0-beta",
   "description": "Десктопный секвенсор для написания музыки на Electron и Web Audio API",
   "main": "electron/main.cjs",
   "author": "Sexyswag",
@@ -24,6 +24,7 @@
   "dependencies": {
     "@tonejs/midi": "^2.0.28",
     "fflate": "^0.8.2",
+    "koffi": "^3.5.1",
     "nvst3-host": "^0.3.1",
     "split.js": "^1.6.5",
     "zod": "^3.23.8"
@@ -57,13 +58,24 @@
       {
         "from": "build/node",
         "to": "node"
+      },
+      {
+        "from": "build/node32",
+        "to": "node32"
+      },
+      {
+        "from": "node_modules/@koromix/koffi-win32-ia32",
+        "to": "app.asar.unpacked/node_modules/@koromix/koffi-win32-ia32"
       }
     ],
     "asarUnpack": [
       "electron/vst-worker.cjs",
       "electron/vst-host.cjs",
+      "electron/vst2-host.cjs",
       "node_modules/nvst3-host/**/*",
-      "node_modules/node-gyp-build/**/*"
+      "node_modules/node-gyp-build/**/*",
+      "node_modules/koffi/**/*",
+      "node_modules/@koromix/**/*"
     ],
     "npmRebuild": false,
     "win": {

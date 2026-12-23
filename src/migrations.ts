@@ -2,7 +2,7 @@
 // Здесь описаны функции, которые обновляют структуру проекта с одной версии на другую.
 
 /** Текущая актуальная версия проекта. */
-export const CURRENT_SCHEMA_VERSION = 12;
+export const CURRENT_SCHEMA_VERSION = 13;
 
 type RawRecord = Record<string, unknown>;
 
@@ -229,6 +229,57 @@ function migrateFrom11To12(oldProject: RawRecord): RawRecord {
   return project;
 }
 
+function withDefaultVstFormat(value: unknown): unknown {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+  const record = value as RawRecord;
+  return { ...record, format: record.format === "vst2" ? "vst2" : "vst3" };
+}
+
+/**
+ * Миграция с версии 12 на версию 13: поддержка VST2. У всех VST-слотов
+ * и пресетов появляется поле `format` (старые слоты — "vst3").
+ */
+function migrateFrom12To13(oldProject: RawRecord): RawRecord {
+  const project = { ...oldProject };
+  if (Array.isArray(project.patterns)) {
+    project.patterns = project.patterns.map((pattern: unknown) => {
+      if (!pattern || typeof pattern !== "object") return pattern;
+      const record = pattern as RawRecord;
+      if (!Array.isArray(record.tracks)) return pattern;
+      return {
+        ...record,
+        tracks: record.tracks.map((track: unknown) => {
+          if (!track || typeof track !== "object") return track;
+          const trackRecord = track as RawRecord;
+          if (!trackRecord.vst || typeof trackRecord.vst !== "object") return track;
+          return { ...trackRecord, vst: withDefaultVstFormat(trackRecord.vst) };
+        }),
+      };
+    });
+  }
+  if (project.masterVst && typeof project.masterVst === "object") {
+    project.masterVst = withDefaultVstFormat(project.masterVst);
+  }
+  if (Array.isArray(project.groups)) {
+    project.groups = project.groups.map((group: unknown) => {
+      if (!group || typeof group !== "object") return group;
+      const record = group as RawRecord;
+      if (!record.vst || typeof record.vst !== "object") return group;
+      return { ...record, vst: withDefaultVstFormat(record.vst) };
+    });
+  }
+  if (Array.isArray(project.vstPresets)) {
+    project.vstPresets = project.vstPresets.map((preset: unknown) => {
+      if (!preset || typeof preset !== "object") return preset;
+      return withDefaultVstFormat(preset);
+    });
+  } else {
+    project.vstPresets = [];
+  }
+  project.schemaVersion = 13;
+  return project;
+}
+
 /**
  * Главная функция миграции.
  * Принимает любой объект (из JSON) и возвращает объект актуальной версии.
@@ -282,6 +333,10 @@ export function migrateProject(raw: unknown): unknown {
   }
   if (version === 11) {
     project = migrateFrom11To12(project);
+    version = 12;
+  }
+  if (version === 12) {
+    project = migrateFrom12To13(project);
   }
 
   return project;

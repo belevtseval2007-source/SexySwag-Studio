@@ -11,6 +11,7 @@ import { loadSample, registerSample } from "./audio/sampler";
 import { VoiceRecorder, detectSoundOnset } from "./audio/recorder";
 import { overlapsExistingClip } from "./audio/clips";
 import { stepDuration } from "./audio/schedule";
+import { clampTimelineStep, rewindStartStep } from "./timeline";
 import { arrayBufferToBase64, beatTitleFromFileName, isBeatFileName } from "./beat";
 import { makeId } from "./types";
 import { createArranger } from "./ui/arranger";
@@ -69,12 +70,60 @@ const topbar = createTopbar(engine, {
   onRecord: () => toggleRecording(),
 });
 
-const arranger = createArranger(engine, { onAddBeat: () => void addBeat() });
+/** Транспорт запущен кнопкой одиночного прослушивания — повторное нажатие его останавливает. */
+let auditionStarted = false;
+
+/** Включает/выключает прослушивание только одной дорожки; при остановленном транспорте запускает его. */
+function toggleAudition(trackId: string): void {
+  const wasActive = store.auditionTrackId === trackId;
+  store.toggleAudition(trackId);
+  if (!wasActive) {
+    if (!engine.playing) {
+      auditionStarted = true;
+      void engine.start();
+    }
+  } else if (auditionStarted) {
+    auditionStarted = false;
+    if (engine.playing) engine.stop();
+  }
+}
+
+const arranger = createArranger(engine, {
+  onAddBeat: () => void addBeat(),
+  onOpenVst: (trackId) => {
+    store.select(trackId);
+    vstPanel.open();
+  },
+  onOpenMixer: (trackId) => {
+    store.select(trackId);
+    if (!panelVisibility.mixer) togglePanel("mixer");
+    requestAnimationFrame(() => {
+      const strip = mixer.element.querySelector<HTMLElement>(
+        `.strip[data-track-id="${CSS.escape(trackId)}"]`
+      );
+      strip?.scrollIntoView({ block: "nearest", inline: "center" });
+    });
+  },
+  onToggleAudition: toggleAudition,
+  onSeekStepChange: (step, final) => {
+    engine.setStartPositionStep(step);
+    if (final && engine.playing) {
+      void engine
+        .seek(step)
+        .then(() => {
+          topbar.syncFromStore();
+          topbar.setPosition(-1, engine.playing);
+        })
+        .catch((error) => notify(`Не удалось перемотать: ${String(error)}`));
+    }
+  },
+});
 const pianoRoll = createPianoRoll(engine);
 const inspector = createInspector(engine, { onOpenVst: () => vstPanel.open() });
 const mixer = createMixer(engine, {
   onOpenMasterVst: () => vstPanel.open("master"),
   onOpenGroupVst: (groupId) => vstPanel.open({ groupId }),
+  onToggleAudition: toggleAudition,
 });
 
 const app = document.getElementById("app");
@@ -111,8 +160,8 @@ btnMixer.title = "Показать/Скрыть Микшер (Ctrl+3)";
 btnMixer.addEventListener("click", () => togglePanel("mixer"));
 
 const btnVst = document.createElement("button");
-btnVst.textContent = "VST3";
-btnVst.title = "VST3-плагины выбранной дорожки: live-стриминг и экспорт WAV";
+btnVst.textContent = "VST";
+btnVst.title = "VST-плагины (VST3/VST2) выбранной дорожки: live-стриминг и экспорт WAV";
 btnVst.addEventListener("click", () => vstPanel.open());
 
 const btnSettings = document.createElement("button");
@@ -246,6 +295,7 @@ function scheduleVstSync(delayMs: number): void {
 }
 
 store.subscribe(() => {
+  engine.setAudition(store.auditionTrackId);
   render();
   topbar.syncFromStore();
   scheduleVstSync(200);
@@ -262,9 +312,9 @@ function render(): void {
 
 render();
 
-engine.onStep = (step) => {
+engine.onStep = (step, patternStep) => {
   arranger.setStep(step);
-  pianoRoll.setStep(step);
+  pianoRoll.setStep(step < 0 ? -1 : (patternStep ?? step));
   topbar.setPosition(step < 0 ? -1 : Math.floor(step / 4), engine.playing);
 };
 
@@ -273,6 +323,8 @@ engine.onStep = (step) => {
 let recorder: VoiceRecorder | null = null;
 let recordingTrackId: string | null = null;
 let recording = false;
+let recordStartStep = 0;
+let recordPlayheadStep = 0;
 let armed = false;
 let preparing = false;
 let countIn = false;
@@ -286,8 +338,10 @@ function setArmed(value: boolean): void {
 }
 
 engine.onStop = () => {
+  auditionStarted = false;
   if (countIn) cancelCountIn();
   else if (recording) stopRecording();
+  store.clearAudition();
 };
 
 /** Отменяет предзапуск записи и отпускает микрофон. */
@@ -306,6 +360,9 @@ function cancelCountIn(): void {
   recordingTrackId = null;
   rec?.stop();
   engine.stop();
+  // Предзапуск отменён — возвращаем ползунку на исходную позицию.
+  engine.setStartPositionStep(recordPlayheadStep);
+  arranger.setSeekStep(recordPlayheadStep);
   notify("Запись отменена");
 }
 
@@ -364,6 +421,16 @@ async function startRecordSession(): Promise<void> {
   const selected = store.selectedTrack;
   recordingTrackId = selected && selected.kind === "audio" ? selected.id : null;
 
+  // Старт записи — за 3 секунды до позиции ползуна: именно отсюда начнётся
+  // воспроизведение, а ползунку перемотки ставим новую точку старта.
+  const playheadStep = clampTimelineStep(engine.startPositionStep);
+  recordPlayheadStep = playheadStep;
+  const rewindStep = rewindStartStep(playheadStep, store.project.bpm);
+  if (rewindStep < playheadStep) {
+    engine.setStartPositionStep(rewindStep);
+    arranger.setSeekStep(rewindStep);
+  }
+
   recording = true;
   topbar.setRecording(true);
 
@@ -383,6 +450,7 @@ async function startRecordSession(): Promise<void> {
   }
 
   try {
+    recordStartStep = engine.startPositionStep;
     if (!engine.playing) await engine.start();
   } catch (error) {
     notify(`Не удалось запустить воспроизведение: ${String(error)}`);
@@ -398,6 +466,12 @@ function stopRecording(): void {
   setArmed(false);
   topbar.setRecording(false);
   engine.stop();
+
+  // Ползунку оставляем точку остановки записи: следующая запись начнётся
+  // за 3 секунды до этого места (сдвиг делается в старте сессии).
+  const stopStep = engine.stoppedAtStep;
+  engine.setStartPositionStep(stopStep);
+  arranger.setSeekStep(stopStep);
 
   const rec = recorder;
   recorder = null;
@@ -423,7 +497,7 @@ function stopRecording(): void {
   const onset = detectSoundOnset(result.buffer);
   const trimStart = Math.max(leadSeconds, onset ?? leadSeconds);
   const safeTrim = Math.min(trimStart, Math.max(0, result.buffer.duration - 0.01));
-  const clipStartStep = Math.max(0, (safeTrim - leadSeconds) / sd);
+  const clipStartStep = Math.max(0, recordStartStep + (safeTrim - leadSeconds) / sd);
   const clipOffsetSteps = safeTrim / sd;
   const clipLengthSteps = Math.max(0.01, (result.buffer.duration - safeTrim) / sd);
 
@@ -472,6 +546,8 @@ function stopRecording(): void {
 function newProject(): void {
   if (!window.confirm("Начать новый проект? Текущий будет потерян, если он не сохранён.")) return;
   engine.stop();
+  engine.setStartPositionStep(0);
+  arranger.setSeekStep(0);
   store.replaceProject(emptyProject());
   void engine.disposeVstStreams();
   history.clear();
@@ -522,6 +598,8 @@ async function applyProjectArchive(buffer: ArrayBuffer, source: string): Promise
 
   const project = result.data;
   engine.stop();
+  engine.setStartPositionStep(0);
+  arranger.setSeekStep(0);
   store.replaceProject(project);
   void engine.disposeVstStreams();
   engine.setMasterVolume(project.master);
@@ -570,8 +648,8 @@ async function exportWav(): Promise<void> {
       .map((slot) => `${slot.name}${slot.vendor ? ` (${slot.vendor})` : ""}\n${slot.path}`)
       .join("\n\n");
     const confirmed = window.confirm(
-      `Проект использует VST3-плагины:\n\n${names}\n\n` +
-        "VST3 — это нативный код, который получает доступ к вашему компьютеру. " +
+      `Проект использует VST-плагины:\n\n${names}\n\n` +
+        "VST3/VST2 — это нативный код, который получает доступ к вашему компьютеру. " +
         "Загружайте только доверенные плагины.\n\nПродолжить экспорт?"
     );
     if (!confirmed) return;

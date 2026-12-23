@@ -27,6 +27,7 @@ export type Note = z.infer<typeof NoteSchema>;
 export type AutomationPoint = z.infer<typeof AutomationPointSchema>;
 export type VstSlot = z.infer<typeof VstSlotSchema>;
 export type VstPreset = z.infer<typeof VstPresetSchema>;
+export type VstFormat = "vst3" | "vst2";
 
 export type DrumTrack = z.infer<typeof DrumTrackSchema>;
 export type InstrumentTrack = z.infer<typeof InstrumentTrackSchema>;
@@ -55,6 +56,8 @@ export interface TrackEffects {
 
 /** Метаданные плагина, которые возвращает скан VST3. */
 export interface VstPluginInfo {
+  /** Формат плагина (по умолчанию VST3 для старых записей). */
+  format?: VstFormat;
   path: string;
   name: string;
   vendor: string;

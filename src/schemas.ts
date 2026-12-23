@@ -36,11 +36,13 @@ export const AutomationSchema = z
   .default({});
 
 export const VstSlotSchema = z.object({
-  /** Путь к .vst3-бандлу (каталог или файл). */
+  /** Формат плагина: VST3 или VST2 (старый формат, DLL/VST-бандл). */
+  format: z.enum(["vst3", "vst2"]).default("vst3"),
+  /** Путь к .vst3-бандлу или VST2-библиотеке. */
   path: z.string().min(1),
-  /** TUID класса из метаданных VST3 — защищает от подмены плагина. */
+  /** TUID класса VST3 или стабильный идентификатор VST2 — защищает от подмены плагина. */
   classId: z.string().default(""),
-  name: z.string().default("VST3"),
+  name: z.string().default("VST"),
   vendor: z.string().default(""),
   category: z.string().default(""),
   subCategories: z.string().default(""),
@@ -65,10 +67,12 @@ export const VstSlotSchema = z.object({
   state: z.string().default(""),
 });
 
-/** Сохранённый пользователем пресет VST3-плагина в библиотеке проекта. */
+/** Сохранённый пользователем пресет VST3/VST2-плагина в библиотеке проекта. */
 export const VstPresetSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
+  /** Формат плагина, для которого сохранён пресет. */
+  format: z.enum(["vst3", "vst2"]).default("vst3"),
   /** Идентификатор плагина, для которого сохранён пресет. */
   path: z.string().min(1),
   classId: z.string().default(""),

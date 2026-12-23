@@ -1,5 +1,5 @@
 // Типы для моста Electron, который preload.cjs кладёт в window.studio.
-import type { VstParameterInfo, VstPluginInfo, VstScanError } from "./types";
+import type { VstFormat, VstParameterInfo, VstPluginInfo, VstScanError } from "./types";
 
 export interface SaveResult {
   saved: boolean;
@@ -51,6 +51,8 @@ export interface VstDirectoryResult {
 }
 
 export interface VstParametersRequest {
+  /** Формат плагина; по умолчанию VST3. */
+  format?: VstFormat;
   pluginPath: string;
   classId: string;
   sampleRate: number;
@@ -140,6 +142,8 @@ export interface VstStreamOpenRequest extends VstParametersRequest {
   mode: "effect" | "instrument";
   /** Размер аудиоблока в сэмплах (не больше 512). */
   blockSize?: number;
+  /** Темп проекта для timeInfo плагинов (VST2). */
+  bpm?: number;
 }
 
 export interface VstStreamOpenResult {
@@ -166,6 +170,7 @@ export type VstStreamEvent =
 
 export interface VstStreamProcessRequest {
   streamId: number;
+  format?: VstFormat;
   numSamples: number;
   /** Входные каналы (для эффекта): [L, R]. Для инструмента не передаются. */
   channels?: Float32Array[];
@@ -180,6 +185,7 @@ export interface VstStreamProcessResult {
 
 export interface VstStreamConfigureRequest {
   streamId: number;
+  format?: VstFormat;
   params?: Record<string, number>;
   program?: { unitId: number; programIndex: number } | null;
 }
@@ -201,7 +207,10 @@ export interface VstApi {
   streamOpen(request: VstStreamOpenRequest): Promise<VstStreamOpenResult>;
   streamProcess(request: VstStreamProcessRequest): Promise<VstStreamProcessResult>;
   streamConfigure(request: VstStreamConfigureRequest): Promise<VstStreamConfigureResult>;
-  streamClose(request: { streamId: number }): Promise<{ ok: boolean; error?: string }>;
+  streamClose(request: {
+    streamId: number;
+    format?: VstFormat;
+  }): Promise<{ ok: boolean; error?: string }>;
 }
 
 export interface StudioBridge {

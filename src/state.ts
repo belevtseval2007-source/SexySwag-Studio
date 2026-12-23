@@ -63,6 +63,8 @@ export class Store {
   project: Project;
   selectedTrackId: string;
   drawLength = 1;
+  /** Дорожка, которую одиночно прослушивают (null — прослушивание выключено). */
+  auditionTrackId: string | null = null;
 
   private listeners = new Set<Listener>();
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -150,6 +152,19 @@ export class Store {
 
   select(id: string): void {
     this.selectedTrackId = id;
+    this.changed();
+  }
+
+  /** Включает/выключает одиночное прослушивание дорожки; при повторном вызове выключает. */
+  toggleAudition(trackId: string): void {
+    this.auditionTrackId = this.auditionTrackId === trackId ? null : trackId;
+    this.changed();
+  }
+
+  /** Снимает одиночное прослушивание (если оно было включено). */
+  clearAudition(): void {
+    if (this.auditionTrackId === null) return;
+    this.auditionTrackId = null;
     this.changed();
   }
 
@@ -402,6 +417,7 @@ export class Store {
     this.snapshot();
     this.tracks.splice(index, 1);
     if (this.selectedTrackId === id) this.selectedTrackId = this.tracks[0]?.id ?? "";
+    if (this.auditionTrackId === id) this.auditionTrackId = null;
     this.changed();
   }
 
@@ -799,6 +815,7 @@ export class Store {
     const preset: VstPreset = {
       id: makeId(),
       name: uniqueName,
+      format: slot.format,
       path: slot.path,
       classId: slot.classId,
       pluginName: slot.name,
@@ -1122,14 +1139,14 @@ export class Store {
 }
 
 function sameVstPlugin(
-  slot: Pick<VstSlot, "path" | "classId">,
-  preset: Pick<VstPreset, "path" | "classId">
+  slot: Pick<VstSlot, "format" | "path" | "classId">,
+  preset: Pick<VstPreset, "format" | "path" | "classId">
 ): boolean {
   return vstPresetPluginKey(slot) === vstPresetPluginKey(preset);
 }
 
-function vstPresetPluginKey(item: { path: string; classId: string }): string {
-  return `${item.path.toLowerCase()}|${item.classId.toLowerCase()}`;
+function vstPresetPluginKey(item: { format: string; path: string; classId: string }): string {
+  return `${item.format}|${item.path.toLowerCase()}|${item.classId.toLowerCase()}`;
 }
 
 function uniqueVstPresetName(

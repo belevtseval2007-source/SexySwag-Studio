@@ -255,7 +255,7 @@ export function createInspector(engine: AudioEngine, options: InspectorOptions =
 
   function renderVst(track: Track): void {
     const sectionTitle = document.createElement("h3");
-    sectionTitle.textContent = "VST3";
+    sectionTitle.textContent = "VST";
     sectionTitle.style.marginTop = "16px";
     root.append(sectionTitle);
 
@@ -265,11 +265,11 @@ export function createInspector(engine: AudioEngine, options: InspectorOptions =
 
     if (!track.vst) {
       note.textContent =
-        "VST3-эффект применяется к дорожке при экспорте WAV. В live-режиме звучит сухой сигнал.";
+        "VST-эффект применяется к дорожке при экспорте WAV. В live-режиме звучит сухой сигнал.";
       root.append(note);
 
       const add = document.createElement("button");
-      add.textContent = "Добавить VST3…";
+      add.textContent = "Добавить VST…";
       add.addEventListener("click", () => options.onOpenVst?.());
       root.append(add);
       return;
@@ -280,7 +280,10 @@ export function createInspector(engine: AudioEngine, options: InspectorOptions =
     const name = document.createElement("b");
     name.textContent = track.vst.name;
     const vendor = document.createElement("span");
-    vendor.textContent = track.vst.vendor || track.vst.subCategories || "VST3";
+    vendor.textContent =
+      track.vst.vendor ||
+      track.vst.subCategories ||
+      (track.vst.format === "vst2" ? "VST2" : "VST3");
     current.append(name, vendor);
 
     const enabledLabel = document.createElement("label");
@@ -294,7 +297,7 @@ export function createInspector(engine: AudioEngine, options: InspectorOptions =
     enabledLabel.append(enabled, enabledText);
 
     note.textContent =
-      "Плагин звучит только при экспорте WAV. Управление параметрами — в окне VST3.";
+      "Плагин звучит только при экспорте WAV. Управление параметрами — в окне VST.";
 
     const actions = document.createElement("div");
     actions.className = "vst-inspector-actions";

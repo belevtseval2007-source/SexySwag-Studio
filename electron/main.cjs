@@ -162,10 +162,17 @@ function buildMenu() {
 
 // --- IPC: сохранение и загрузка проекта ---
 
+// Папка проектов по умолчанию: папка текущего проекта «bro thats rap» на рабочем столе,
+// если её нет — стандартная папка «Документы».
+function defaultProjectsDir() {
+  const dir = path.join(app.getPath("desktop"), "bro thats rap");
+  return fs.existsSync(dir) ? dir : app.getPath("documents");
+}
+
 ipcMain.handle("project:save", async (_event, bytes, suggestedName) => {
   const options = {
     title: "Сохранить проект",
-    defaultPath: path.join(app.getPath("documents"), suggestedName || "untitled.swagzip"),
+    defaultPath: path.join(defaultProjectsDir(), suggestedName || "untitled.swagzip"),
     filters: [PROJECT_FILTER],
   };
   const { canceled, filePath } = await dialog.showSaveDialog(options);
@@ -282,7 +289,7 @@ ipcMain.handle("midi:import", async () => {
   }
 });
 
-// --- VST3: скан, параметры и офлайн-обработка ---
+// --- VST3/VST2: скан, параметры и офлайн-обработка ---
 
 ipcMain.handle("vst:scan", async (_event, extraDirs) => {
   try {
@@ -294,7 +301,7 @@ ipcMain.handle("vst:scan", async (_event, extraDirs) => {
 
 ipcMain.handle("vst:chooseDirectory", async () => {
   const { canceled, filePaths } = await dialog.showOpenDialog({
-    title: "Папка с VST3-плагинами",
+    title: "Папка с VST-плагинами (VST3/VST2)",
     properties: ["openDirectory"],
   });
   if (canceled || filePaths.length === 0) return { canceled: true };
