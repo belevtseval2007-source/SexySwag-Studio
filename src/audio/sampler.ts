@@ -1,9 +1,28 @@
 // Кеш сэмплов и воспроизведение через Web Audio API.
+import type { Project } from "../types";
+import { loadPersistedSamples, persistSample } from "./sample-storage";
 
 // В оперативной памяти храним декодированные AudioBuffer
 const bufferCache = new Map<string, AudioBuffer>();
 // Кэш исходных Base64-строк (нужен для сохранения в проект)
 const base64Cache = new Map<string, string>();
+
+/** ID всех сэмплов, на которые ссылаются дорожки проекта. */
+export function collectProjectSampleIds(project: Project): string[] {
+  const ids = new Set<string>();
+  for (const pattern of project.patterns) {
+    for (const track of pattern.tracks) {
+      if ((track.kind === "sampler" || track.kind === "beat") && track.sampleId) {
+        ids.add(track.sampleId);
+      } else if (track.kind === "audio") {
+        for (const clip of track.clips) {
+          if (clip.sampleId) ids.add(clip.sampleId);
+        }
+      }
+    }
+  }
+  return [...ids];
+}
 
 /**
  * Загружает base64 в AudioBuffer и кеширует его.
@@ -31,6 +50,7 @@ export async function loadSample(
     // Декодируем аудио
     const buffer = await ctx.decodeAudioData(bytes.buffer);
     bufferCache.set(sampleId, buffer);
+    persistSample(sampleId, base64);
     return buffer;
   } catch (error) {
     console.error("Ошибка загрузки сэмпла:", error);
@@ -45,6 +65,30 @@ export async function loadSample(
 export function registerSample(sampleId: string, buffer: AudioBuffer, base64: string): void {
   bufferCache.set(sampleId, buffer);
   base64Cache.set(sampleId, base64);
+  persistSample(sampleId, base64);
+}
+
+/**
+ * Восстанавливает сэмплы автосохранения из IndexedDB в кеш воспроизведения.
+ * Возвращает число успешно загруженных сэмплов.
+ */
+export async function restorePersistedSamples(
+  ctx: BaseAudioContext,
+  sampleIds: readonly string[]
+): Promise<number> {
+  const missing = sampleIds.filter((id) => !bufferCache.has(id));
+  if (missing.length === 0) return 0;
+
+  const stored = await loadPersistedSamples(missing);
+  const loaded = await Promise.all(
+    missing.map(async (id) => {
+      const base64 = stored[id];
+      if (!base64) return false;
+      const buffer = await loadSample(ctx, id, base64);
+      return buffer !== null;
+    })
+  );
+  return loaded.filter(Boolean).length;
 }
 
 /** Возвращает декодированный буфер по ID, если он загружен. */

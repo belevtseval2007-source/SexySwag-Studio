@@ -33,7 +33,8 @@ import {
 import { parseProject } from "./schemas";
 import { history } from "./history";
 import { packProjectToZip } from "./zip";
-import { getSampleBase64, hasSample } from "./audio/sampler";
+import { collectProjectSampleIds, getSampleBase64, hasSample } from "./audio/sampler";
+import { syncPersistedSamples } from "./audio/sample-storage";
 import type { TrackPreset } from "./presets";
 
 const STORAGE_KEY = "sexyswag:autosave";
@@ -107,7 +108,24 @@ export class Store {
       } catch {
         // localStorage может быть недоступен или переполнен — не прерываем работу
       }
+      this.persistSamples();
     }, 600);
+  }
+
+  /**
+   * Сохраняет Base64 используемых сэмплов в IndexedDB, чтобы звук дорожек
+   * (бит, аудиоклипы, сэмплер) пережил перезапуск приложения вместе с
+   * автосохранением проекта.
+   */
+  private persistSamples(): void {
+    const ids = collectProjectSampleIds(this.project);
+    const keepIds = new Set(ids);
+    const entries: Array<[string, string]> = [];
+    for (const id of ids) {
+      const base64 = getSampleBase64(id);
+      if (base64) entries.push([id, base64]);
+    }
+    syncPersistedSamples(entries, keepIds);
   }
 
   private snapshot(): void {
@@ -1018,19 +1036,9 @@ export class Store {
    */
   toArchive(): Uint8Array {
     const samplesData: Record<string, string> = {};
-    for (const pattern of this.project.patterns) {
-      for (const track of pattern.tracks) {
-        if ((track.kind === "sampler" || track.kind === "beat") && track.sampleId) {
-          const b64 = getSampleBase64(track.sampleId);
-          if (b64) samplesData[track.sampleId] = b64;
-        }
-        if (track.kind === "audio") {
-          for (const clip of track.clips) {
-            const b64 = getSampleBase64(clip.sampleId);
-            if (b64) samplesData[clip.sampleId] = b64;
-          }
-        }
-      }
+    for (const id of collectProjectSampleIds(this.project)) {
+      const b64 = getSampleBase64(id);
+      if (b64) samplesData[id] = b64;
     }
 
     const projectToSave = {

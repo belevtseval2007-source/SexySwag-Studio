@@ -7,7 +7,12 @@ import { bridge, type MenuCommand } from "./bridge";
 import { emptyProject, store } from "./state";
 import { parseProject } from "./schemas";
 import { unpackProjectFromZip } from "./zip";
-import { loadSample, registerSample } from "./audio/sampler";
+import {
+  collectProjectSampleIds,
+  loadSample,
+  registerSample,
+  restorePersistedSamples,
+} from "./audio/sampler";
 import { VoiceRecorder, detectSoundOnset } from "./audio/recorder";
 import { overlapsExistingClip } from "./audio/clips";
 import { stepDuration } from "./audio/schedule";
@@ -38,6 +43,24 @@ for (let i = 0; i < localStorage.length; i++) {
 
 const engine = new AudioEngine(() => store.project);
 subscribeSettings((settings) => engine.setVstBufferBlocks(settings.vstBufferBlocks));
+
+/**
+ * Поднимает сэмплы автосохранения из IndexedDB до отрисовки интерфейса и
+ * запуска транспорта: иначе дорожки бита/аудио после перезапуска «немые».
+ */
+async function restoreAutosavedSamples(): Promise<{ expected: number; restored: number }> {
+  const ids = collectProjectSampleIds(store.project);
+  if (ids.length === 0) return { expected: 0, restored: 0 };
+  try {
+    const restored = await restorePersistedSamples(getProjectAudioContext(), ids);
+    return { expected: ids.length, restored };
+  } catch (error) {
+    console.warn("[samples] не удалось восстановить сэмплы автосохранения:", error);
+    return { expected: ids.length, restored: 0 };
+  }
+}
+
+const sampleRestore = await restoreAutosavedSamples();
 
 const toast = document.createElement("div");
 toast.className = "toast";
@@ -311,6 +334,12 @@ function render(): void {
 }
 
 render();
+
+if (sampleRestore.expected > sampleRestore.restored) {
+  notify(
+    `Не удалось восстановить звук части дорожек (${sampleRestore.restored} из ${sampleRestore.expected}) — загрузите аудиофайлы заново`
+  );
+}
 
 engine.onStep = (step, patternStep) => {
   arranger.setStep(step);
