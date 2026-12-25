@@ -67,6 +67,10 @@ export interface VstPluginInfo {
   classId: string;
   /** Предполагаемый тип по заявленным сабкатегориям ('effect' | 'instrument'). */
   hintedKind?: "effect" | "instrument" | "unknown";
+  /** Категория из манифеста библиотеки ('voice' | 'instrumental'). */
+  pluginCategory?: "voice" | "instrumental";
+  /** Плагин поставляется вместе с проектом (bundled). */
+  bundled?: boolean;
 }
 
 export interface VstParameterInfo {

@@ -1,0 +1,107 @@
+{
+  "name": "Sexyswag Free VST Library",
+  "version": "1.0.0",
+  "description": "Библиотека бесплатных плагинов, распространяемых вместе с приложением Sexyswag Studio",
+  "plugins": [
+    {
+      "path": "instrumental/Surge XT.vst3",
+      "format": "vst3",
+      "category": "instrumental",
+      "vendor": "Surge Synth Team",
+      "source": "https://surge-synthesizer.github.io/",
+      "license": "GPL-3.0",
+      "licenseFile": "licenses/Surge-XT-GPL-3.0.txt",
+      "sourceDownload": "https://github.com/surge-synthesizer/releases-xt/releases/download/1.3.4/surge-xt-win64-1.3.4-pluginsonly.zip"
+    },
+    {
+      "path": "instrumental/Surge XT Effects.vst3",
+      "format": "vst3",
+      "category": "instrumental",
+      "vendor": "Surge Synth Team",
+      "source": "https://surge-synthesizer.github.io/",
+      "license": "GPL-3.0",
+      "licenseFile": "licenses/Surge-XT-GPL-3.0.txt",
+      "sourceDownload": "https://github.com/surge-synthesizer/releases-xt/releases/download/1.3.4/surge-xt-win64-1.3.4-pluginsonly.zip"
+    },
+    {
+      "path": "instrumental/Dexed.vst3",
+      "format": "vst3",
+      "category": "instrumental",
+      "vendor": "Digital Suburban",
+      "source": "https://asb2m10.github.io/dexed",
+      "license": "GPL-3.0",
+      "licenseFile": "licenses/Dexed-1.1.1-GPL-3.0.txt",
+      "sourceDownload": "https://github.com/asb2m10/dexed/releases/download/v1.1.1/Dexed-1.1.1-win.zip"
+    },
+    {
+      "path": "instrumental/GranularSynth.dll",
+      "format": "vst2",
+      "category": "instrumental",
+      "vendor": "Sexyswag (свой плагин проекта)",
+      "source": "Собственный плагин проекта Sexyswag Studio",
+      "license": "Исключительно для проекта Sexyswag Studio",
+      "licenseFile": "",
+      "sourceDownload": ""
+    },
+    {
+      "path": "voice/FreeTune.vst3",
+      "format": "vst3",
+      "category": "voice",
+      "vendor": "Harsh Thorat",
+      "source": "https://github.com/harshthorat85/FreeTune",
+      "license": "AGPL-3.0",
+      "licenseFile": "licenses/FreeTune-AGPL-3.0.txt",
+      "sourceDownload": "https://github.com/harshthorat85/FreeTune/releases/download/v3.4/FreeTune-v3.4-Windows-VST3.zip"
+    },
+    {
+      "path": "voice/MonkSynth.vst3",
+      "format": "vst3",
+      "category": "voice",
+      "vendor": "JonET",
+      "source": "https://github.com/JonET/monksynth",
+      "license": "MIT",
+      "licenseFile": "licenses/MonkSynth-MIT.txt",
+      "sourceDownload": "https://github.com/JonET/monksynth/releases/download/v1.0.2/MonkSynth-VST3-Windows.zip"
+    },
+    {
+      "path": "voice/Syd Vocoder.vst3",
+      "format": "vst3",
+      "category": "voice",
+      "vendor": "Lloyd Stellar",
+      "source": "https://lloydstellar.nl/syd-vocoder.html",
+      "license": "AGPL-3.0",
+      "licenseFile": "licenses/SydVocoder-AGPL-3.0.txt",
+      "sourceDownload": "https://lloydstellar.nl/SydVocoder-1.1.3-windows-x64.zip"
+    },
+    {
+      "path": "voice/Prescient-VST.vst3",
+      "format": "vst3",
+      "category": "voice",
+      "vendor": "BLCK",
+      "source": "https://github.com/BLCK-B/Prescient-VST",
+      "license": "MIT",
+      "licenseFile": "licenses/Prescient-VST-MIT.txt",
+      "sourceDownload": "https://github.com/BLCK-B/Prescient-VST/releases/download/Release/Prescient-VST.vst3.zip"
+    },
+    {
+      "path": "instrumental/peakeater.vst3",
+      "format": "vst3",
+      "category": "instrumental",
+      "vendor": "Vladyslav Voinov",
+      "source": "https://github.com/vvvar/PeakEater",
+      "license": "GPL-3.0",
+      "licenseFile": "licenses/PeakEater-GPL-3.0.txt",
+      "sourceDownload": "https://github.com/vvvar/PeakEater/releases/download/v0.8.2/peakeater-v0.8.2-Windows-x86_64.zip"
+    },
+    {
+      "path": "instrumental/Zubnetic.vst3",
+      "format": "vst3",
+      "category": "instrumental",
+      "vendor": "Zubwu",
+      "source": "https://github.com/JoseScript/Zubnetic",
+      "license": "GPL-2.0",
+      "licenseFile": "licenses/Zubnetic-GPL-2.0.txt",
+      "sourceDownload": "https://github.com/JoseScript/Zubnetic/releases/download/v1.0.0/Zubnetic-v1.0-Windows-VST3.zip"
+    }
+  ]
+}

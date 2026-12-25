@@ -1,0 +1,48 @@
+{
+  "Name": "Dexed",
+  "Version": "1.1.1",
+  "Factory Info": {
+    "Vendor": "Digital Suburban",
+    "URL": "",
+    "E-Mail": "",
+    "Flags": {
+      "Unicode": true,
+      "Classes Discardable": false,
+      "Component Non Discardable": false,
+    },
+  },
+  "Classes": [
+    {
+      "CID": "ABCDEF019182FAEB4447534244657864",
+      "Category": "Audio Module Class",
+      "Name": "Dexed",
+      "Vendor": "Digital Suburban",
+      "Version": "1.1.1",
+      "SDKVersion": "VST 3.8.0",
+      "Sub Categories": [
+        "Instrument",
+        "Synth",
+      ],
+      "Class Flags": 2,
+      "Cardinality": 2147483647,
+      "Snapshots": [
+      ],
+    },
+    {
+      "CID": "ABCDEF011234ABCD4447534244657864",
+      "Category": "Component Controller Class",
+      "Name": "Dexed",
+      "Vendor": "Digital Suburban",
+      "Version": "1.1.1",
+      "SDKVersion": "VST 3.8.0",
+      "Sub Categories": [
+        "Instrument",
+        "Synth",
+      ],
+      "Class Flags": 2,
+      "Cardinality": 2147483647,
+      "Snapshots": [
+      ],
+    },
+  ],
+}

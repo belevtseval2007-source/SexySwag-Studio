@@ -1,6 +1,6 @@
 {
   "name": "sexyswag-studio",
-  "version": "0.7.0-beta",
+  "version": "0.8.0",
   "description": "Десктопный секвенсор для написания музыки на Electron и Web Audio API",
   "main": "electron/main.cjs",
   "author": "Sexyswag",
@@ -62,6 +62,10 @@
       {
         "from": "build/node32",
         "to": "node32"
+      },
+      {
+        "from": "vst",
+        "to": "vst"
       },
       {
         "from": "node_modules/@koromix/koffi-win32-ia32",

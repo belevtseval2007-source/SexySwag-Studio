@@ -25,6 +25,54 @@ function resolveWorkerPath() {
 const WORKER_PATH = resolveWorkerPath();
 const DEFAULT_TIMEOUT_MS = 10 * 60 * 1000;
 
+/**
+ * С bundled-папкой библиотеки плагинов проекта. В режиме разработки она лежит
+ * в папке проекта, в упакованном приложении — рядом с node/ и node32/
+ * в resourcesPath (копируется через extraResources).
+ */
+function resolveBundledVstDir() {
+  const bundled =
+    process.platform === "win32" && process.resourcesPath
+      ? path.join(process.resourcesPath, "vst")
+      : "";
+  if (bundled && fs.existsSync(bundled) && fs.statSync(bundled).isDirectory()) return bundled;
+  const dev = path.join(__dirname, "..", "vst");
+  if (fs.existsSync(dev) && fs.statSync(dev).isDirectory()) return dev;
+  return null;
+}
+
+/**
+ * Читает манифест библиотеки (vst/manifest.json) и возвращает Map:
+ * относительный путь к плагину (в нижнем регистре) → запись манифеста.
+ * Манифест необязателен: если его нет или он битый, плагины просто
+ * не получают категорию Voice/Instrumental.
+ */
+function loadBundledManifest(root) {
+  const entries = new Map();
+  if (!root) return entries;
+  try {
+    const manifestPath = path.join(root, "manifest.json");
+    if (!fs.existsSync(manifestPath)) return entries;
+    const raw = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+    const plugins = Array.isArray(raw && raw.plugins) ? raw.plugins : [];
+    for (const plugin of plugins) {
+      if (!plugin || typeof plugin.path !== "string" || !plugin.path.trim()) continue;
+      const key = plugin.path.trim().toLowerCase();
+      entries.set(key, {
+        category:
+          plugin.category === "voice" || plugin.category === "instrumental"
+            ? plugin.category
+            : undefined,
+        source: typeof plugin.source === "string" ? plugin.source : "",
+        license: typeof plugin.license === "string" ? plugin.license : "",
+      });
+    }
+  } catch {
+    // Битой манифест не должен ломать скан.
+  }
+  return entries;
+}
+
 function isFile(filePath) {
   if (!filePath) return false;
   try {
@@ -225,6 +273,19 @@ function spawnWorker(kind) {
 
   current.on("exit", (code, signal) => {
     if (handle.dead) return;
+    // Крах 32-битного VST2-хоста обычно происходит внутри самого плагина
+    // (например, при EFF_OPEN), а не в коде хоста. Такое падение
+    // (native access violation, code 3221225477 = 0xC0000005) нельзя
+    // обработать try/catch — сообщаем об этом явно, чтобы отличать его от
+    // обычной ошибки загрузки/конфигурации.
+    const isAccessViolation = !signal && (code === 3221225477 || code === 0xc0000005);
+    if (is32 && isAccessViolation) {
+      terminateWorker(
+        handle,
+        `32-битный VST2-плагин аварийно остановился внутри себя (native access violation, code ${code}). Скорее всего, проблема в 32-битной сборке плагина, а не в хосте. Приложение продолжит работу без плагина.`
+      );
+      return;
+    }
     const reason = signal ? `signal ${signal}` : `code ${code}`;
     terminateWorker(handle, `VST-хост завершился (${reason}). Проверьте плагин.`);
   });
@@ -456,7 +517,11 @@ async function scan(extraDirs = []) {
   const userDirs = (Array.isArray(extraDirs) ? extraDirs : []).filter(
     (dir) => typeof dir === "string" && dir.trim()
   );
+  const bundledRoot = resolveBundledVstDir();
+  const manifest = loadBundledManifest(bundledRoot);
   const rootSpecs = [
+    // Сначала библиотека проекта — плагины из неё идут в списке сверху.
+    ...(bundledRoot ? [{ path: bundledRoot, formats: new Set(["vst3", "vst2"]) }] : []),
     ...defaultVst3Roots().map((root) => ({ path: root, formats: new Set(["vst3"]) })),
     ...defaultVst2Roots().map((root) => ({ path: root, formats: new Set(["vst2"]) })),
     ...userDirs.map((root) => ({ path: root, formats: new Set(["vst3", "vst2"]) })),
@@ -473,8 +538,16 @@ async function scan(extraDirs = []) {
         { path: module.path, format: module.format },
         60 * 1000
       );
+      const relPath = bundledRoot
+        ? path.relative(bundledRoot, module.path).replace(/\\/g, "/").toLowerCase()
+        : "";
+      const manifestEntry = relPath ? manifest.get(relPath) : null;
       for (const info of Array.isArray(infos) ? infos : []) {
         const formatted = { ...info, format: info.format || module.format };
+        if (manifestEntry?.category) {
+          formatted.pluginCategory = manifestEntry.category;
+          formatted.bundled = true;
+        }
         if (
           formatted.format === "vst2" &&
           process.platform === "win32" &&

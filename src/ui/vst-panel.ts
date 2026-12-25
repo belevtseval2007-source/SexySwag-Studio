@@ -67,6 +67,26 @@ export function createVstPanel(): VstPanel {
   const status = el("div", "vst-status");
   toolbar.append(searchInput, scanBtn, folderBtn, status);
 
+  // Две категории библиотеки проекта: Voice и Instrumental.
+  const categoryBar = el("div", "vst-categories");
+  const categoryTabs: { value: "all" | "voice" | "instrumental"; label: string }[] = [
+    { value: "all", label: "Все" },
+    { value: "voice", label: "Voice" },
+    { value: "instrumental", label: "Instrumental" },
+  ];
+  const categoryButtons: Partial<Record<"all" | "voice" | "instrumental", HTMLButtonElement>> = {};
+  for (const tab of categoryTabs) {
+    const btn = el("button", "mini vst-category", tab.label);
+    btn.type = "button";
+    btn.addEventListener("click", () => {
+      categoryFilter = tab.value;
+      updateCategoryTabs();
+      renderList();
+    });
+    categoryButtons[tab.value] = btn;
+    categoryBar.append(btn);
+  }
+
   const body = el("div", "vst-body");
   const listPane = el("div", "vst-list-pane");
   const list = el("div", "vst-list");
@@ -81,7 +101,7 @@ export function createVstPanel(): VstPanel {
     "VST3/VST2 — нативный код. Устанавливайте только доверенные плагины. " +
     "Эффекты обрабатывают сигнал дорожки, VSTi-инструменты озвучиваются из MIDI. " +
     "При воспроизведении плагин обрабатывает звук в реальном времени; параметры, программы и пресеты проекта применяются на лету.";
-  modal.append(head, target, toolbar, body, footer);
+  modal.append(head, target, toolbar, categoryBar, body, footer);
   overlay.append(modal);
   document.body.append(overlay);
 
@@ -99,6 +119,7 @@ export function createVstPanel(): VstPanel {
   let parametersError = "";
   let stateStatus = "";
   let filter = "";
+  let categoryFilter: "all" | "voice" | "instrumental" = "all";
   let panelTarget: VstPanelTarget = "track";
   let presetQuery = "";
   let presetOnlyCurrent = true;
@@ -294,6 +315,19 @@ export function createVstPanel(): VstPanel {
     await scan();
   }
 
+  function updateCategoryTabs(): void {
+    const counts: Record<string, number> = { all: plugins.length, voice: 0, instrumental: 0 };
+    for (const plugin of plugins) {
+      if (plugin.pluginCategory === "voice") counts.voice++;
+      else if (plugin.pluginCategory === "instrumental") counts.instrumental++;
+    }
+    for (const [value, btn] of Object.entries(categoryButtons) as [string, HTMLButtonElement][]) {
+      btn.classList.toggle("active", value === categoryFilter);
+      const label = value === "all" ? "Все" : value === "voice" ? "Voice" : "Instrumental";
+      btn.textContent = `${label} (${counts[value] ?? 0})`;
+    }
+  }
+
   function renderStatus(): void {
     if (scanning) {
       status.textContent = "Сканирую…";
@@ -312,7 +346,12 @@ export function createVstPanel(): VstPanel {
 
   function renderList(): void {
     list.replaceChildren();
-    const visible = plugins.filter((plugin) => matchesFilter(plugin, filter));
+    const visible = plugins.filter(
+      (plugin) =>
+        matchesFilter(plugin, filter) &&
+        (categoryFilter === "all" || plugin.pluginCategory === categoryFilter)
+    );
+    updateCategoryTabs();
 
     if (!scanned && !scanning) {
       listHint.textContent = "Нажмите «Сканировать», чтобы найти установленные VST3/VST2.";
@@ -357,7 +396,20 @@ export function createVstPanel(): VstPanel {
           : kind === "unknown"
             ? "Тип определится при назначении"
             : "Эффект";
-      item.append(el("small", "vst-kind", `${formatLabel} · ${kindLabel}`));
+      const kindLine = `${formatLabel} · ${kindLabel}`;
+      if (plugin.pluginCategory) {
+        const catLabel = plugin.pluginCategory === "voice" ? "Voice" : "Instrumental";
+        item.append(el("small", "vst-kind", kindLine));
+        item.append(
+          el(
+            "small",
+            `vst-cat vst-cat-${plugin.pluginCategory}`,
+            `${catLabel}${plugin.bundled ? " · библиотека" : ""}`
+          )
+        );
+      } else {
+        item.append(el("small", "vst-kind", kindLine));
+      }
       item.title = plugin.path;
       item.addEventListener("click", () => {
         selected = plugin;

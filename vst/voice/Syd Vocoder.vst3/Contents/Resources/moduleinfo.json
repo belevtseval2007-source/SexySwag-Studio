@@ -1,0 +1,48 @@
+{
+  "Name": "Syd Vocoder",
+  "Version": "1.1.3",
+  "Factory Info": {
+    "Vendor": "Lloyd Stellar",
+    "URL": "",
+    "E-Mail": "",
+    "Flags": {
+      "Unicode": true,
+      "Classes Discardable": false,
+      "Component Non Discardable": false,
+    },
+  },
+  "Classes": [
+    {
+      "CID": "ABCDEF019182FAEB4C79737453796431",
+      "Category": "Audio Module Class",
+      "Name": "Syd Vocoder",
+      "Vendor": "Lloyd Stellar",
+      "Version": "1.1.3",
+      "SDKVersion": "VST 3.8.0",
+      "Sub Categories": [
+        "Instrument",
+        "Synth",
+      ],
+      "Class Flags": 2,
+      "Cardinality": 2147483647,
+      "Snapshots": [
+      ],
+    },
+    {
+      "CID": "ABCDEF011234ABCD4C79737453796431",
+      "Category": "Component Controller Class",
+      "Name": "Syd Vocoder",
+      "Vendor": "Lloyd Stellar",
+      "Version": "1.1.3",
+      "SDKVersion": "VST 3.8.0",
+      "Sub Categories": [
+        "Instrument",
+        "Synth",
+      ],
+      "Class Flags": 2,
+      "Cardinality": 2147483647,
+      "Snapshots": [
+      ],
+    },
+  ],
+}

@@ -1,0 +1,60 @@
+{
+  "Name": "Prescient-VST",
+  "Version": "0.0.1",
+  "Factory Info": {
+    "Vendor": "BLCK",
+    "URL": "",
+    "E-Mail": "",
+    "Flags": {
+      "Unicode": true,
+      "Classes Discardable": false,
+      "Component Non Discardable": false,
+    },
+  },
+  "Classes": [
+    {
+      "CID": "ABCDEF019182FAEB424C434B426C636B",
+      "Category": "Audio Module Class",
+      "Name": "Prescient-VST",
+      "Vendor": "BLCK",
+      "Version": "0.0.1",
+      "SDKVersion": "VST 3.7.11",
+      "Sub Categories": [
+        "Fx",
+        "Vocals",
+      ],
+      "Class Flags": 0,
+      "Cardinality": 2147483647,
+      "Snapshots": [
+      ],
+    },
+    {
+      "CID": "ABCDEF011234ABCD424C434B426C636B",
+      "Category": "Component Controller Class",
+      "Name": "Prescient-VST",
+      "Vendor": "BLCK",
+      "Version": "0.0.1",
+      "SDKVersion": "VST 3.7.11",
+      "Sub Categories": [
+        "Fx",
+        "Vocals",
+      ],
+      "Class Flags": 0,
+      "Cardinality": 2147483647,
+      "Snapshots": [
+      ],
+    },
+    {
+      "CID": "ABCDEF01C0DEF00D424C434B426C636B",
+      "Category": "Plugin Compatibility Class",
+      "Name": "Prescient-VST",
+      "Vendor": "BLCK",
+      "Version": "0.0.1",
+      "SDKVersion": "VST 3.7.11",
+      "Class Flags": 0,
+      "Cardinality": 2147483647,
+      "Snapshots": [
+      ],
+    },
+  ],
+}
